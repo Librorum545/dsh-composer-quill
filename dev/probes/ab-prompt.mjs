@@ -242,20 +242,27 @@ const voiceScenarios = [
   },
 ]
 
-// ---- the shipped rules, before and after the #14 fix
-// Both sides come from the real module: the "before" text is the shipped text with the
-// two new lines reverted, so a later edit to COMPOSE_RULES cannot silently make this
-// probe measure something else.
-const shippedNow = ({ draft, context, digest, style, assistant, language }) => shipped.composePrompt({
-  draft,
-  context,
-  digest,
-  style,
-  assistant,
-  settingLanguage: language === 'Chinese' ? 'zh' : language === 'English' ? 'en' : '',
-})
+// ---- the shipped prompts, before and after the #14 fix
+// A draft shorter than MIN_TAIL_DRAFT_CHARS does not go through composePrompt at all:
+// the plugin builds a different prompt (buildShortDraftPrompt) that carries no
+// COMPOSE_RULES. Measuring the long prompt with a one-character draft therefore
+// measures a string the product never sends — this probe did exactly that until it was
+// caught, so the builder is now chosen the way composePlan chooses it.
+const shippedNow = ({ draft, context, digest, style, assistant, language }) => {
+  const zh = language === 'Chinese' ? 'zh' : language === 'English' ? 'en' : ''
+  if (shipped.composePlan(draft).short) {
+    return shipped.buildShortDraftPrompt({ draft, context, digest, assistant, style, language: zh })
+  }
+  return shipped.composePrompt({ draft, context, digest, style, assistant, settingLanguage: zh })
+}
 
-const shippedBeforeRules = shipped.COMPOSE_RULES
+// The two edits the #14 fix made, reverted on the built prompt rather than on one
+// constant: both builders carry the phrase, so one revert covers short and long.
+const revertVoiceFix = (prompt) => String(prompt)
+  .replace(' (the other party said this; it is not your line)', '')
+  .replace(', as the user writing it (the assistant above is the other party)', '')
+
+const shippedBeforeRules = revertVoiceFix(shipped.COMPOSE_RULES)
   .replace(
     'You are the user, typing this message. The assistant in the transcript is the other party: never write its lines, never promise work on its behalf, never describe yourself as an assistant.',
     "You help finish the user's own draft message in the composer.",
@@ -265,7 +272,7 @@ const shippedBeforeRules = shipped.COMPOSE_RULES
     'If nothing is worth adding, output nothing at all.',
   )
 
-const shippedBefore = (args) => shippedNow(args).replace(' (the other party said this; it is not your line)', '')
+const shippedBefore = (args) => revertVoiceFix(shippedNow(args))
 
 const shippedVariants = [
   { id: 'E-before', system: shippedBeforeRules, build: shippedBefore },
