@@ -118,11 +118,11 @@ dsh plugin --profile desktop add github:yugyq/dsh-composer-quill   # 或从仓�
 
 ## 测试
 
-单测 217 项、浏览器场景 79 项，跑在 CI 里。场景覆盖快速连打、停顿出建议、取消、切会话、长文本排版这些真实节奏。
+单测 219 项、浏览器场景 80 项，跑在 CI 里。场景覆盖快速连打、停顿出建议、取消、切会话、长文本排版这些真实节奏。
 
 ```bash
-npm test                          # 217 项离线单测（含 client.js 是否与 client/ 同步）
-npm run test:ui                   # 79 条浏览器场景（自带模拟器）
+npm test                          # 219 项离线单测（含 client.js 是否与 client/ 同步）
+npm run test:ui                   # 80 条浏览器场景（自带模拟器）
 npm test -- --filter=transcript   # 只跑某个行为
 npm test -- --list                # 列出全部用例名
 ```
