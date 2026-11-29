@@ -288,8 +288,10 @@
           const shown = learnedShown.current
           if (shown !== null && shown.consumed !== true) {
             shown.consumed = true
-            recordOutcome(shown.features, true)
-            // One accept is enough to earn rewrites back.
+            // Scoring is by text: a record that no longer matches what was accepted
+            // would credit a candidate the user never took. Earning rewrites back is
+            // not scoring — the user accepted something, so suppression ends either way.
+            if (learningMatches(shown, latest.current)) recordOutcome(shown.features, true)
             ghost.noteAccepted()
           }
           sendDock({ type: 'undismissed' })
@@ -482,7 +484,13 @@
       // Suppression is invisible otherwise: a rewrite that never appears looks exactly
       // like a rewrite that never arrived, and only one of those is a bug.
       const suppress = ghost.suppressState?.() ?? { on: false, streak: 0, allow: true }
-      const decisionKey = `${state.phase}|${state.kind}|${state.items.length}|${nextActive}|${composeActive}|${historyActive}|${draftEmpty}|${running}|${suppress.on ? 'suppressed' : 'live'}:${suppress.streak}`
+      // state.index belongs here: cycling candidates changes what is on screen, so it is
+      // a new decided state — without it the learned record kept naming the previous one.
+      // history belongs here too: when the read lands, what Tab can complete changes —
+      // a state that never showed up in the log looked exactly like a read that failed.
+      const decisionKey = `${state.phase}|${state.kind}|${state.index}|${state.items.length}|${nextActive}|${composeActive}|`
+        + `${historyActive}|${history.sessionId === sessionId ? 'own' : 'other'}:${history.items.length}|${draftEmpty}|${running}|`
+        + `${suppress.on ? 'suppressed' : 'live'}:${suppress.streak}`
       useDockStateReport({
         t, decisionKey, sessionId, session, running, draft, state, history, enabled, suppress,
         droppedFrames: typeof ghost.streamDropped === 'function' ? ghost.streamDropped() : 0,

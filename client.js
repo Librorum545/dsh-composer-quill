@@ -48,7 +48,32 @@ window.__ModuleLoader__.load({
     // Default number of consecutive ignored suggestions before rewrites are withheld.
     // Measured traffic almost never reached two, so the default is one; the setting
     // can move it to off or two.
-    const IGNORE_STREAK_LIMIT = 1
+    /**
+   * The history read retries a few times when the Host has not loaded the Session
+   * yet (it answers 409). Three tries over ~17s: a Session that is about to become
+   * live does so quickly, and six tries per mount turned into dozens of 409s a day.
+   * Kept as a plain ladder so the numbers can be checked without waiting 17 seconds.
+   */
+  const HISTORY_RETRY_DELAYS = [1000, 4000, 12000]
+
+  /** Delay before retry number `attempt` (0-based), or null when there is no retry left. */
+  function historyRetryDelay(attempt) {
+    const index = Number.isInteger(attempt) && attempt >= 0 ? attempt : 0
+    return index < HISTORY_RETRY_DELAYS.length ? HISTORY_RETRY_DELAYS[index] : null
+  }
+
+  /**
+   * Is the suggestion we remembered the one being accepted? A record with no text is
+   * from before this field existed and is trusted; a record whose text does not match
+   * is stale (the user cycled, or a repaint landed) and must not be scored.
+   */
+  function learningMatches(shown, accepted) {
+    if (shown === null || shown === undefined) return false
+    if (typeof shown.text !== 'string') return true
+    return shown.text === accepted
+  }
+
+  const IGNORE_STREAK_LIMIT = 1
 /** While the draft stays inside the on-screen proposal, wait this long. */
 const COVERED_DEBOUNCE_MS = 1200
     /**
@@ -2883,6 +2908,9 @@ const COVERED_DEBOUNCE_MS = 1200
             ignoredStreak: input.suppress?.streak ?? 0,
             historyActive: input.historyActive,
             historyItems: input.history.items.length,
+            // Which Session the history belongs to: without it a stale read from the
+            // previous Session looks exactly like a fresh one.
+            historySession: input.history.sessionId ?? null,
             draftEmpty: input.draftEmpty,
             sameSession: input.state.sessionId === input.sessionId,
             layers: layerStats().layers,
@@ -2893,6 +2921,7 @@ const COVERED_DEBOUNCE_MS = 1200
         if (input.shown !== '') {
           input.learnedShown.current = {
             features: featuresOf(input.shown, input.nextActive ? 'next' : 'compose'),
+            text: input.shown,
             at: Date.now(),
             consumed: false,
           }
@@ -2926,11 +2955,11 @@ const COVERED_DEBOUNCE_MS = 1200
             })
             .catch((error) => {
               if (cancelled || controller.signal.aborted) return
-              if (error?.status !== 409 || attempt >= 3) return
+              if (error?.status !== 409) return
+              const delay = historyRetryDelay(attempt)
+              if (delay === null) return
               attempt += 1
-              // Three tries over ~17s: a session that is about to become live does so
-              // quickly, and six tries per mount turned into dozens of 409s a day.
-              retry = setTimeout(load, [1000, 4000, 12000][attempt - 1] ?? 12000)
+              retry = setTimeout(load, delay)
             })
         }
         load()
@@ -4087,8 +4116,10 @@ const COVERED_DEBOUNCE_MS = 1200
           const shown = learnedShown.current
           if (shown !== null && shown.consumed !== true) {
             shown.consumed = true
-            recordOutcome(shown.features, true)
-            // One accept is enough to earn rewrites back.
+            // Scoring is by text: a record that no longer matches what was accepted
+            // would credit a candidate the user never took. Earning rewrites back is
+            // not scoring — the user accepted something, so suppression ends either way.
+            if (learningMatches(shown, latest.current)) recordOutcome(shown.features, true)
             ghost.noteAccepted()
           }
           sendDock({ type: 'undismissed' })
@@ -4281,7 +4312,13 @@ const COVERED_DEBOUNCE_MS = 1200
       // Suppression is invisible otherwise: a rewrite that never appears looks exactly
       // like a rewrite that never arrived, and only one of those is a bug.
       const suppress = ghost.suppressState?.() ?? { on: false, streak: 0, allow: true }
-      const decisionKey = `${state.phase}|${state.kind}|${state.items.length}|${nextActive}|${composeActive}|${historyActive}|${draftEmpty}|${running}|${suppress.on ? 'suppressed' : 'live'}:${suppress.streak}`
+      // state.index belongs here: cycling candidates changes what is on screen, so it is
+      // a new decided state — without it the learned record kept naming the previous one.
+      // history belongs here too: when the read lands, what Tab can complete changes —
+      // a state that never showed up in the log looked exactly like a read that failed.
+      const decisionKey = `${state.phase}|${state.kind}|${state.index}|${state.items.length}|${nextActive}|${composeActive}|`
+        + `${historyActive}|${history.sessionId === sessionId ? 'own' : 'other'}:${history.items.length}|${draftEmpty}|${running}|`
+        + `${suppress.on ? 'suppressed' : 'live'}:${suppress.streak}`
       useDockStateReport({
         t, decisionKey, sessionId, session, running, draft, state, history, enabled, suppress,
         droppedFrames: typeof ghost.streamDropped === 'function' ? ghost.streamDropped() : 0,
@@ -5022,6 +5059,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, boundedNumber, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })

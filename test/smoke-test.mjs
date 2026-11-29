@@ -2181,6 +2181,30 @@ check('the pacing fields do not clamp while the user types', () => {
     'boundedNumber must round and clamp')
 })
 
+check('the history retry ladder is three tries over 17s, then it stops', () => {
+  const { historyRetryDelay } = moduleExports.__test
+  // A Session the Host has not loaded yet answers 409. The ladder is a promise in
+  // docs/PROTOCOL.md; without these four numbers it is a comment, not behaviour.
+  assert.equal(historyRetryDelay(0), 1000, 'first retry after a second')
+  assert.equal(historyRetryDelay(1), 4000, 'then four')
+  assert.equal(historyRetryDelay(2), 12000, 'then twelve')
+  assert.equal(historyRetryDelay(3), null, 'and then it stops asking')
+  assert.equal(historyRetryDelay(99), null, 'no fourth try, however long the wait')
+  assert.equal(historyRetryDelay(-1), 1000, 'a nonsense attempt number still starts at the top')
+})
+
+check('a remembered suggestion is only scored when it is the one on screen', () => {
+  const { learningMatches } = moduleExports.__test
+  // The record is written by the dock-state effect, which can lag a paint. Scoring by
+  // text means a stale record cannot credit a candidate the user never accepted.
+  assert.equal(learningMatches({ text: '把这段日志按时间排好' }, '把这段日志按时间排好'), true)
+  assert.equal(learningMatches({ text: '把这段日志按时间排好' }, '先看看这份日志'), false, 'a different text is not this suggestion')
+  assert.equal(learningMatches(null, '甲'), false, 'nothing remembered, nothing scored')
+  assert.equal(learningMatches(undefined, '甲'), false)
+  // A record written before `text` existed is trusted rather than silently dropped.
+  assert.equal(learningMatches({ features: {} }, '甲'), true)
+})
+
 check('a number field keeps its value when only half typed, and commits what it shows', () => {
   const { boundedNumber } = moduleExports.__test
   // `type="number"` reports "" for every intermediate state; those keep the old value.

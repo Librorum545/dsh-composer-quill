@@ -155,6 +155,9 @@
             ignoredStreak: input.suppress?.streak ?? 0,
             historyActive: input.historyActive,
             historyItems: input.history.items.length,
+            // Which Session the history belongs to: without it a stale read from the
+            // previous Session looks exactly like a fresh one.
+            historySession: input.history.sessionId ?? null,
             draftEmpty: input.draftEmpty,
             sameSession: input.state.sessionId === input.sessionId,
             layers: layerStats().layers,
@@ -165,6 +168,7 @@
         if (input.shown !== '') {
           input.learnedShown.current = {
             features: featuresOf(input.shown, input.nextActive ? 'next' : 'compose'),
+            text: input.shown,
             at: Date.now(),
             consumed: false,
           }
@@ -198,11 +202,11 @@
             })
             .catch((error) => {
               if (cancelled || controller.signal.aborted) return
-              if (error?.status !== 409 || attempt >= 3) return
+              if (error?.status !== 409) return
+              const delay = historyRetryDelay(attempt)
+              if (delay === null) return
               attempt += 1
-              // Three tries over ~17s: a session that is about to become live does so
-              // quickly, and six tries per mount turned into dozens of 409s a day.
-              retry = setTimeout(load, [1000, 4000, 12000][attempt - 1] ?? 12000)
+              retry = setTimeout(load, delay)
             })
         }
         load()

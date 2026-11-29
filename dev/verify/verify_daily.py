@@ -1753,6 +1753,65 @@ def main() -> int:
             f"错误行={s66_error!r} 中断={s66_aborts}",
         )
 
+        # ---- S69 宿主还没载入会话时，历史读取自己重试一次再继续
+        # 先重载：上一条场景残留的 history 会让「历史条数」变成旧会话的读数
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("setHistoryPending(1)")
+        h("setSession('s-history-409')")
+        # 第一次读历史拿 409，1s 后重试；2.6s 覆盖这条阶梯的第一档
+        page.wait_for_timeout(2600)
+        s69_history_calls = page.evaluate(
+            "() => window.__harness.calls.filter((c) => c.mode === 'history').length"
+        )
+        # 光数请求不够：重试成功要能把「这个会话的」历史交给输入框。旧 dock 与新 dock 都会
+        # 上报 dock-state，所以不能只看最后一条——找属于新会话的那一条。
+        s69_own = page.evaluate(
+            "() => { const rows = window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state');"
+            " for (let index = rows.length - 1; index >= 0; index -= 1) {"
+            "   try { const detail = JSON.parse(rows[index].detail);"
+            "     if (detail.historySession === 's-history-409') return [detail.historyItems, detail.historySession] }"
+            "   catch (error) { /* 跳过坏行 */ } }"
+            " return [0, null] }"
+        )
+        s69_items, s69_items_session = (s69_own[0], s69_own[1]) if s69_own else (0, None)
+        record(
+            "S69 会话还没载入时历史读取会重试",
+            int(s69_history_calls or 0) >= 2 and int(s69_items or 0) >= 1 and s69_items_session == "s-history-409",
+            f"历史请求={s69_history_calls} 历史条数={s69_items} 历史会话={s69_items_session}",
+        )
+
+        # ---- S70 用 → 换到第二条候选，也算一次「已经决定的状态」
+        # 从干净页面开始：前面的场景会留下草稿与去重状态，空框的「下一句」不一定重发
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("setComposeMode('ok')")
+        h("setSession('s-cycle')")
+        h("typeLive('')")
+        page.wait_for_timeout(2600)
+        s70_before = page.evaluate(
+            "() => window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state').length"
+        )
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(500)
+        s70_after, s70_index, s70_items, s70_active = page.evaluate(
+            "() => { const rows = window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state');"
+            " const last = rows[rows.length - 1];"
+            " let detail = {}; try { detail = JSON.parse(last.detail) } catch (error) { detail = {} }"
+            " return [rows.length, detail.index ?? -1, detail.items ?? -1, detail.nextActive === true] }"
+        )
+        record(
+            "S70 换到第二条候选会被记成新的状态",
+            int(s70_after) > int(s70_before) and int(s70_index) == 1,
+            f"状态行 {s70_before}->{s70_after} 当前序号={s70_index} 候选={s70_items} 可采纳={s70_active}",
+        )
+
         record("S9 无页面异常", not errors, f"errors={errors[:2]}")
         page.screenshot(path="daily-final.png")
 
@@ -1767,7 +1826,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 80
+EXPECTED_SCENARIOS = 82
 
 
 if __name__ == "__main__":

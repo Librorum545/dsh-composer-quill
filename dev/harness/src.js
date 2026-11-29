@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client'
 const calls = []
 window.__harnessCalls = calls
 let composeMode = 'ok'
+// How many of the first history reads answer 409, the way a Session the Host has not
+// loaded yet does. 0 means "answer normally".
+let historyPending = 0
 let composeFailures = 0
 // A real model needs ~1.9 s to its first delta. The scenarios that check what the
 // client does while it waits have to be able to make the fake model that slow.
@@ -43,6 +46,10 @@ window.fetch = async (url, init) => {
     }
   }
   if (String(url).includes('/composer-quill/history')) {
+    if (historyPending > 0) {
+      historyPending -= 1
+      return { ok: false, status: 409, json: async () => ({ error: { code: 'session-not-loaded' } }) }
+    }
     return {
       ok: true,
       status: 200,
@@ -664,6 +671,10 @@ async function main() {
     },
     resetLearning() {
       window.localStorage.removeItem('dsh.composer-quill.learning')
+    },
+    /** Answer the next `count` history reads with 409, then behave normally. */
+    setHistoryPending(count) {
+      historyPending = count
     },
     setComposeMode(mode) {
       composeMode = mode

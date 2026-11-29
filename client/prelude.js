@@ -24,7 +24,32 @@
     // Default number of consecutive ignored suggestions before rewrites are withheld.
     // Measured traffic almost never reached two, so the default is one; the setting
     // can move it to off or two.
-    const IGNORE_STREAK_LIMIT = 1
+    /**
+   * The history read retries a few times when the Host has not loaded the Session
+   * yet (it answers 409). Three tries over ~17s: a Session that is about to become
+   * live does so quickly, and six tries per mount turned into dozens of 409s a day.
+   * Kept as a plain ladder so the numbers can be checked without waiting 17 seconds.
+   */
+  const HISTORY_RETRY_DELAYS = [1000, 4000, 12000]
+
+  /** Delay before retry number `attempt` (0-based), or null when there is no retry left. */
+  function historyRetryDelay(attempt) {
+    const index = Number.isInteger(attempt) && attempt >= 0 ? attempt : 0
+    return index < HISTORY_RETRY_DELAYS.length ? HISTORY_RETRY_DELAYS[index] : null
+  }
+
+  /**
+   * Is the suggestion we remembered the one being accepted? A record with no text is
+   * from before this field existed and is trusted; a record whose text does not match
+   * is stale (the user cycled, or a repaint landed) and must not be scored.
+   */
+  function learningMatches(shown, accepted) {
+    if (shown === null || shown === undefined) return false
+    if (typeof shown.text !== 'string') return true
+    return shown.text === accepted
+  }
+
+  const IGNORE_STREAK_LIMIT = 1
 /** While the draft stays inside the on-screen proposal, wait this long. */
 const COVERED_DEBOUNCE_MS = 1200
     /**
