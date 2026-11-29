@@ -95,9 +95,12 @@
      * the safety net would ask about a different draft than the user sees;
      * walking the nodes keeps the line structure.
      */
-    const domDraft = () => {
-      const editor = editorEl()
-      if (editor === null) return ''
+    const domDraft = (node) => {
+      // The node is the composer this dock owns. Falling back to `editorEl()` here
+      // meant "whichever field has focus", and a second pane's unsent draft was
+      // sent as this Session's draft (and painted into an empty field).
+      const editor = node ?? editorEl()
+      if (editor === null || editor === undefined) return ''
       let out = ''
       const walk = (node) => {
         for (const child of node.childNodes) {

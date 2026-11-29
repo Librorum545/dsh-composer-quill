@@ -396,9 +396,27 @@
       const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
     // Shortcuts and edit events, restricted to the composer.
     React.useEffect(() => {
+      // "The editor" used to mean whichever composer had focus. With two composers on
+      // screen that made Tab in one pane accept the other pane's suggestion, and Esc
+      // abort the other pane's request.
+      const ownComposer = () => {
+        const id = latest.current?.sessionId
+        const own = id === null || id === undefined ? null : composerForDock(id)
+        return own ?? editorEl()
+      }
+      const inOwnEditor = (node) => {
+        const root = ownComposer()
+        return root !== null && node !== null && node !== undefined && (root === node || root.contains(node))
+      }
       const inEditor = (node) => {
-        const root = editorEl()
-        return root !== null && (node === root || root.contains(node))
+        if (inOwnEditor(node)) return true
+        // Keys pressed with the focus outside any composer still belong to us (Esc has
+        // to close the ghost from wherever the user is, issue #11). Only a *different*
+        // composer's keys are that dock's business.
+        const foreign = node !== null && node !== undefined && typeof node.closest === 'function'
+          ? node.closest('[data-composer-input]')
+          : null
+        return foreign === null
       }
       const onEdit = (event) => {
         // Only the composer's own IME session may suppress Tab: a composition
@@ -412,7 +430,13 @@
       const onCompositionEnd = () => { composing.current = false }
       const onKeyDown = (event) => {
         if (event.defaultPrevented || composing.current || event.isComposing || event.keyCode === 229) return
-        if (!inEditor(document.activeElement)) return
+        // Esc closes our ghost from anywhere: it only touches this dock's layer, so it
+        // cannot disturb another pane. Every other key acts only in our own composer —
+        // Tab in another pane used to accept this pane's suggestion.
+        const ownFocus = inOwnEditor(document.activeElement)
+        // Esc is handled wherever the focus is (issue #11): it only closes this dock's
+        // layer, so it cannot disturb another pane or swallow another dock's Esc.
+        if (!ownFocus && event.key !== 'Escape') return
         // Manual trigger: works even when automatic suggestions are off.
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.code === 'Space' || event.key === ' ')) {
           const live = latest.current
@@ -427,8 +451,12 @@
         }
         if (event.key === 'Enter') { dismissAll(); return }
         if (event.key === 'Escape') {
-          const residue = typeof document.querySelector === 'function'
-            && document.querySelector('[data-composer-quill="layer"]') !== null
+          // Residue is this Session's layer plus anything a dead dock left behind; a
+          // live layer in another pane is that pane's, and Esc stays out of its way.
+          const mineSession = latest.current?.sessionId
+          const residue = typeof ghostLayer.hasResidue === 'function'
+            ? ghostLayer.hasResidue(mineSession ?? undefined)
+            : false
           const phase = typeof ghost.getSnapshot === 'function' ? ghost.getSnapshot().phase : 'idle'
           if (closeOnEscape({ visible, residue, phase })) {
             event.preventDefault()
@@ -768,7 +796,12 @@
             const live = latest.current
             if (!live.composeEnabled || live.running || live.sessionId === null || live.manual) return
             if (composing.current) return
-            const text = domDraft()
+            // This dock's own composer, never "the focused one": the safety net used
+            // to pick up another pane's unsent draft and ask about it as this
+            // Session's draft.
+            const ownComposer = composerForDock(live.sessionId)
+            if (ownComposer === null) return
+            const text = domDraft(ownComposer)
             if (text.trim().length < MIN_DRAFT_CHARS) return
             if (dockBooking.current.switched !== null) {
               if (text === dockBooking.current.switched) return
@@ -850,7 +883,7 @@
               ghostLayer.clear()
               return
             }
-            dismissAll()
+            dismissAll({ anySession: true })
             if (!running && sessionId !== null && nextEnabled && draftEmpty && settings.mode !== 'manual') {
               // Nothing stored: this Session genuinely has no answer yet.
               const shown = ghost.getSnapshot()

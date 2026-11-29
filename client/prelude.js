@@ -3,7 +3,7 @@
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.33.12'
+    const BUILD = '0.33.13'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -90,6 +90,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.reset': '重置累计',
       'usage.loading': '读取中…',
       'usage.failed': '读取失败',
+      'usage.failedDetail': '读取失败：{detail}',
+      'settings.unitMs': '毫秒',
+      'settings.language.autoWith': '自动（{locale}）',
       'settings.next': '下一句',
       'settings.compose': '补写',
       'settings.mode': '模式',
@@ -152,6 +155,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.reset': 'Reset',
       'usage.loading': 'Loading…',
       'usage.failed': 'Load failed',
+      'usage.failedDetail': 'Load failed: {detail}',
+      'settings.unitMs': 'ms',
+      'settings.language.autoWith': 'Automatic ({locale})',
       'settings.next': 'Next message',
       'settings.compose': 'Completion',
       'settings.mode': 'Mode',
@@ -306,6 +312,11 @@ const COVERED_DEBOUNCE_MS = 1200
       const live = input ?? {}
       if (live.nextEnabled === false || live.running === true) return false
       if (live.draftEmpty !== true) return false
+      // `draftEmpty` comes from the host's state and is one render behind the keyboard:
+      // the first character of a draft can be on screen while this still says empty.
+      // A next-sentence offer that shows up in that window is accepted by Tab and lands
+      // after the user's own character ("X" + "看一下").
+      if (String(live.editorText ?? '').trim() !== '') return false
       if (live.kind !== 'next') return false
       if (live.sessionId === null || live.sessionId === undefined) return false
       if (live.storeSessionId !== live.sessionId) return false
@@ -323,7 +334,12 @@ const COVERED_DEBOUNCE_MS = 1200
         .filter((node) => node !== null && node.isConnected !== false)
       if (all.length === 0) return null
       const id = typeof sessionId === 'string' ? sessionId : ''
-      const chip = id === '' ? null : document.querySelector(`[data-composer-quill="dock"][data-session="${id}"]`)
+      // The id comes from the Host and is interpolated into a selector: escape it, or
+      // a quote in a Session name would throw (or match somebody else's chip).
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id)
+        : id.replace(/["\\]/g, '\\$&')
+      const chip = id === '' ? null : document.querySelector(`[data-composer-quill="dock"][data-session="${escaped}"]`)
       // No chip means this dock is not rendering: it has no claim on any field.
       if (chip === null || chip === undefined) return null
       if (typeof chip.closest === 'function') {

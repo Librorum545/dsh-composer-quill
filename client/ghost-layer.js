@@ -34,6 +34,20 @@
       // 编辑框自己的 min-height，提案撑高之前先存下来。
       // Parent we made positioned, so its own style can be put back.
       let target = null
+      // One entry per editor element, written before the first growth. A layer that is
+      // taken over by the next one handed its *grown* value back as "the original", and
+      // the empty composer stayed tall for good.
+      // Layers whose dock is still mounted. A layer that is not in here was left behind
+      // by a dock that unmounted without cleaning up: it belongs to nobody, and any
+      // dock may take the screen back from it.
+      const liveHosts = new Set()
+      const originalMinHeight = new WeakMap()
+      const rememberMinHeight = (editor) => {
+        if (editor === null || editor === undefined || typeof originalMinHeight !== 'object') return ''
+        const current = typeof editor.style?.minHeight === 'string' ? editor.style.minHeight : ''
+        if (!originalMinHeight.has(editor)) originalMinHeight.set(editor, current)
+        return originalMinHeight.get(editor) ?? ''
+      }
       let placeholderEl = null
       let placeholderDisplay = ''
 
@@ -45,8 +59,20 @@
         }
       }
 
+      // The placeholder belongs to one composer. Hiding "the first one in the document"
+      // hid another pane's hint whenever two composers were on screen.
+      const placeholderScope = (node) => {
+        let scope = node ?? null
+        for (let depth = 0; scope !== null && depth < 8; depth += 1) {
+          if (typeof scope.querySelector === 'function' && scope.querySelector('[data-composer-placeholder]') !== null) return scope
+          scope = scope.parentElement ?? null
+        }
+        return null
+      }
+
       const hidePlaceholder = () => {
-        const next = document.querySelector('[data-composer-placeholder]')
+        const scope = placeholderScope(target)
+        const next = scope !== null ? scope.querySelector('[data-composer-placeholder]') : null
         if (next === null) return
         if (next !== placeholderEl) {
           restorePlaceholder()
@@ -301,6 +327,7 @@
       const clear = () => {
         if (liveLayer === token) liveLayer = null
         if (host !== null) {
+          liveHosts.delete(host)
           host.remove()
           host = null
         }
@@ -324,7 +351,7 @@
         // second dock instance would draw a second ghost: start clean.
         sweepOthers()
         target = editor
-        restoreMinHeight = editor.style.minHeight || ''
+        restoreMinHeight = rememberMinHeight(editor)
         grownFor = -1
         growBlocked = false
         growBudget = 200
@@ -332,6 +359,7 @@
         host.setAttribute('data-composer-quill', 'layer')
         host.setAttribute('data-session', ownSession)
         host.setAttribute('aria-hidden', 'true')
+        liveHosts.add(host)
         // On <body>, fixed: the composer's own overflow clipped the tail after two lines
         // no matter how much height the text wanted. A viewport-anchored layer cannot be
         // clipped by an ancestor, and `place()` already works in viewport coordinates.
@@ -433,6 +461,15 @@
         if (textNode !== null && textNode.nodeValue !== text) textNode.nodeValue = text
         textEl.style.display = ''
         hidePlaceholder()
+        if (host !== null) {
+          const undo = () => {
+            if (target !== null && target !== undefined && target.style !== undefined) {
+              target.style.minHeight = restoreMinHeight
+            }
+            restorePlaceholder()
+          }
+          /** @type {{ __composerQuillUndo?: () => void }} */ (host).__composerQuillUndo = undo
+        }
         if (anchor === 'caret' && layoutCaret()) return
         layoutBox()
       }
@@ -440,7 +477,63 @@
       /** Remove every layer in the document, including ones this instance never made. */
       const sweep = () => {
         if (typeof document.querySelectorAll !== 'function') return
-        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) node.remove()
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          liveHosts.delete(node)
+          // A layer removed without undoing its edits leaves a tall empty composer and a
+          // placeholder that never comes back (measured: min-height 176px, placeholder
+          // display:none, 500ms after the sweep).
+          const undo = /** @type {{ __composerQuillUndo?: () => void }} */ (node).__composerQuillUndo
+          if (typeof undo === 'function') {
+            try {
+              undo()
+            } catch {
+              // A stale layer must not stop the sweep.
+            }
+          }
+          node.remove()
+        }
+        host = null
+        textEl = null
+        target = null
+      }
+
+      /**
+       * Is there anything left on screen that Esc should clean up? A live layer of this
+       * Session counts, and so does a layer whose dock is gone — that one is residue by
+       * definition. Another dock's live layer does not: Esc is not ours to swallow.
+       */
+      const hasResidue = (sessionId) => {
+        if (typeof document.querySelectorAll !== 'function') return false
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          if (!liveHosts.has(node)) return true
+          const owner = node.getAttribute('data-session')
+          if (sessionId === null || sessionId === undefined || owner === null || owner === '' || owner === sessionId) return true
+        }
+        return false
+      }
+
+      /**
+       * Remove the layers that belong to one Session — a dock that unmounted without
+       * cleaning up leaves its own residue behind, and Esc in that Session has to take
+       * the screen back. Another Session's layer is not ours to remove.
+       */
+      const sweepOwn = (sessionId) => {
+        if (typeof document.querySelectorAll !== 'function') return
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          const owner = node.getAttribute('data-session')
+          const alive = liveHosts.has(node)
+          if (alive && sessionId !== null && sessionId !== undefined && owner !== null && owner !== '' && owner !== sessionId) continue
+          const undo = /** @type {{ __composerQuillUndo?: () => void }} */ (node).__composerQuillUndo
+          if (typeof undo === 'function') {
+            try {
+              undo()
+            } catch {
+              // Same rule as sweep(): a stale layer must not break the escape hatch.
+            }
+          }
+          liveHosts.delete(node)
+          node.remove()
+        }
         host = null
         textEl = null
         target = null
@@ -472,6 +565,19 @@
         return true
       }
 
-      return { render, clear, sweep, claim, release, bind, isMounted: () => host !== null && host.isConnected, debug }
+      return {
+        render,
+        clear,
+        sweep,
+        sweepOwn,
+        hasResidue,
+        claim,
+        release,
+        bind,
+        isMounted: () => host !== null && host.isConnected,
+        /** Which Session the layer on screen belongs to (null = nothing on screen). */
+        visibleSession: () => (host === null || host.isConnected === false ? null : host.getAttribute('data-session')),
+        debug,
+      }
     }
 

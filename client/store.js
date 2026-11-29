@@ -50,7 +50,10 @@
       if (now < (input?.blockedUntil ?? 0)) return stop('G2')
 
       const served = input?.served ?? { key: '', at: 0 }
-      if (served.key === key && now - served.at < SERVED_TTL_MS) {
+      const servedKey = live.sessionId + "|" + key
+      // "force" means the caller decided this question is new (the model or the
+      // language changed), so a hydrated answer may not stand in for it.
+      if (!force && served.key === servedKey && now - served.at < SERVED_TTL_MS) {
         effects.push({ type: 'report', name: 'reuse', detail: 'store' })
         return stop('G3')
       }
@@ -339,7 +342,10 @@
         },
         /** How many frames were dropped because their request was no longer live. */
         streamDropped: () => droppedFrames,
-        cancel: () => {
+        cancel: (sessionId) => {
+          // Esc in one pane must not abort the request another pane is waiting on.
+          const current = store.getSnapshot()
+          if (sessionId !== undefined && current.sessionId !== null && current.sessionId !== sessionId) return
           cancel()
           if (!streaming) return
           streaming = false

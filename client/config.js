@@ -140,8 +140,42 @@
      * computed in. Bumping the epoch on every finished turn means nothing survives
      * a turn, so an answer about an older topic can never come back.
      */
+    /**
+     * Everything outside the conversation that changes what a suggestion means.
+     * The Host already keys its own cache on the route, the language and the
+     * thinking effort; the browser-side store did not, so after switching model a
+     * 24-hour-old answer kept being replayed as if the new model had said it.
+     */
+    function configScope() {
+      /** @type {Record<string, any>} */
+      let config = DEFAULT_CONFIG
+      try {
+        config = currentConfig()
+      } catch {
+        // Storage unavailable: a stored suggestion is not worth failing a render for.
+      }
+      const route = config.modelRoute
+      const model = route === null || route === undefined ? 'follow' : `${route.provider}/${route.model}`
+      return `${model}|${config.language}|${config.reasoning}`
+    }
+
+    /**
+     * A 32-bit FNV-1a hash, plus the length: the draft ends up inside a
+     * localStorage *key*, and a key is the wrong place for the user's text — any
+     * other script on the page can read it, and it outlives the draft itself.
+     */
+    function draftHash(draft) {
+      const value = String(draft ?? '')
+      let hash = 0x811c9dc5
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return `${value.length.toString(36)}.${hash.toString(36)}`
+    }
+
     function suggestionKey(sessionId, kind, draft, epoch = 0) {
-      return `${sessionId ?? ''}|${kind}|${draft ?? ''}|${epoch}`
+      return `${sessionId ?? ''}|${kind}|#${draftHash(draft)}|${epoch}|${configScope()}`
     }
 
     function saveSuggestion(sessionId, kind, draft, items, version = '', mode = '') {
@@ -156,6 +190,7 @@
         // derives it anyway, but storing it keeps the record self-describing.
         mode: mode === 'append' || mode === 'full' ? mode : '',
         build: BUILD_TAG,
+        scope: configScope(),
       }
       const keys = Object.keys(map)
       if (keys.length > SUGGEST_MAX) {
@@ -286,6 +321,8 @@
      * number is unchanged, so it is persisted per Session and only ever grows.
      */
     const EPOCH_KEY = 'dsh.composer-quill.epoch'
+    /** How many Sessions keep a turn counter before the smallest ones are dropped. */
+    const EPOCH_MAX = 40
     const turnEpoch = { sessionId: null, current: 0 }
 
     function readEpochMap() {
@@ -309,6 +346,16 @@
       const map = readEpochMap()
       const next = epochOf(sessionId) + 1
       map[sessionId] = next
+      // The map only ever grew: every Session the user ever opened kept a counter
+      // forever. Drop the smallest counters once it is larger than we need — a
+      // Session that comes back starts at zero, which costs one cache miss.
+      const sessions = Object.keys(map)
+      if (sessions.length > EPOCH_MAX) {
+        sessions
+          .sort((left, right) => (Number(map[left]) || 0) - (Number(map[right]) || 0))
+          .slice(0, sessions.length - EPOCH_MAX)
+          .forEach((stale) => { delete map[stale] })
+      }
       try {
         window.localStorage.setItem(EPOCH_KEY, JSON.stringify(map))
       } catch {

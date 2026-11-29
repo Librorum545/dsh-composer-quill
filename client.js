@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.33.12'
+    const BUILD = '0.33.13'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -114,6 +114,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.reset': '重置累计',
       'usage.loading': '读取中…',
       'usage.failed': '读取失败',
+      'usage.failedDetail': '读取失败：{detail}',
+      'settings.unitMs': '毫秒',
+      'settings.language.autoWith': '自动（{locale}）',
       'settings.next': '下一句',
       'settings.compose': '补写',
       'settings.mode': '模式',
@@ -176,6 +179,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.reset': 'Reset',
       'usage.loading': 'Loading…',
       'usage.failed': 'Load failed',
+      'usage.failedDetail': 'Load failed: {detail}',
+      'settings.unitMs': 'ms',
+      'settings.language.autoWith': 'Automatic ({locale})',
       'settings.next': 'Next message',
       'settings.compose': 'Completion',
       'settings.mode': 'Mode',
@@ -330,6 +336,11 @@ const COVERED_DEBOUNCE_MS = 1200
       const live = input ?? {}
       if (live.nextEnabled === false || live.running === true) return false
       if (live.draftEmpty !== true) return false
+      // `draftEmpty` comes from the host's state and is one render behind the keyboard:
+      // the first character of a draft can be on screen while this still says empty.
+      // A next-sentence offer that shows up in that window is accepted by Tab and lands
+      // after the user's own character ("X" + "看一下").
+      if (String(live.editorText ?? '').trim() !== '') return false
       if (live.kind !== 'next') return false
       if (live.sessionId === null || live.sessionId === undefined) return false
       if (live.storeSessionId !== live.sessionId) return false
@@ -347,7 +358,12 @@ const COVERED_DEBOUNCE_MS = 1200
         .filter((node) => node !== null && node.isConnected !== false)
       if (all.length === 0) return null
       const id = typeof sessionId === 'string' ? sessionId : ''
-      const chip = id === '' ? null : document.querySelector(`[data-composer-quill="dock"][data-session="${id}"]`)
+      // The id comes from the Host and is interpolated into a selector: escape it, or
+      // a quote in a Session name would throw (or match somebody else's chip).
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id)
+        : id.replace(/["\\]/g, '\\/* @@CLIENT_BODY@@ */')
+      const chip = id === '' ? null : document.querySelector(`[data-composer-quill="dock"][data-session="${escaped}"]`)
       // No chip means this dock is not rendering: it has no claim on any field.
       if (chip === null || chip === undefined) return null
       if (typeof chip.closest === 'function') {
@@ -673,7 +689,10 @@ const COVERED_DEBOUNCE_MS = 1200
       if (now < (input?.blockedUntil ?? 0)) return stop('G2')
 
       const served = input?.served ?? { key: '', at: 0 }
-      if (served.key === key && now - served.at < SERVED_TTL_MS) {
+      const servedKey = live.sessionId + "|" + key
+      // "force" means the caller decided this question is new (the model or the
+      // language changed), so a hydrated answer may not stand in for it.
+      if (!force && served.key === servedKey && now - served.at < SERVED_TTL_MS) {
         effects.push({ type: 'report', name: 'reuse', detail: 'store' })
         return stop('G3')
       }
@@ -962,7 +981,10 @@ const COVERED_DEBOUNCE_MS = 1200
         },
         /** How many frames were dropped because their request was no longer live. */
         streamDropped: () => droppedFrames,
-        cancel: () => {
+        cancel: (sessionId) => {
+          // Esc in one pane must not abort the request another pane is waiting on.
+          const current = store.getSnapshot()
+          if (sessionId !== undefined && current.sessionId !== null && current.sessionId !== sessionId) return
           cancel()
           if (!streaming) return
           streaming = false
@@ -1317,8 +1339,42 @@ const COVERED_DEBOUNCE_MS = 1200
      * computed in. Bumping the epoch on every finished turn means nothing survives
      * a turn, so an answer about an older topic can never come back.
      */
+    /**
+     * Everything outside the conversation that changes what a suggestion means.
+     * The Host already keys its own cache on the route, the language and the
+     * thinking effort; the browser-side store did not, so after switching model a
+     * 24-hour-old answer kept being replayed as if the new model had said it.
+     */
+    function configScope() {
+      /** @type {Record<string, any>} */
+      let config = DEFAULT_CONFIG
+      try {
+        config = currentConfig()
+      } catch {
+        // Storage unavailable: a stored suggestion is not worth failing a render for.
+      }
+      const route = config.modelRoute
+      const model = route === null || route === undefined ? 'follow' : `${route.provider}/${route.model}`
+      return `${model}|${config.language}|${config.reasoning}`
+    }
+
+    /**
+     * A 32-bit FNV-1a hash, plus the length: the draft ends up inside a
+     * localStorage *key*, and a key is the wrong place for the user's text — any
+     * other script on the page can read it, and it outlives the draft itself.
+     */
+    function draftHash(draft) {
+      const value = String(draft ?? '')
+      let hash = 0x811c9dc5
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return `${value.length.toString(36)}.${hash.toString(36)}`
+    }
+
     function suggestionKey(sessionId, kind, draft, epoch = 0) {
-      return `${sessionId ?? ''}|${kind}|${draft ?? ''}|${epoch}`
+      return `${sessionId ?? ''}|${kind}|#${draftHash(draft)}|${epoch}|${configScope()}`
     }
 
     function saveSuggestion(sessionId, kind, draft, items, version = '', mode = '') {
@@ -1333,6 +1389,7 @@ const COVERED_DEBOUNCE_MS = 1200
         // derives it anyway, but storing it keeps the record self-describing.
         mode: mode === 'append' || mode === 'full' ? mode : '',
         build: BUILD_TAG,
+        scope: configScope(),
       }
       const keys = Object.keys(map)
       if (keys.length > SUGGEST_MAX) {
@@ -1463,6 +1520,8 @@ const COVERED_DEBOUNCE_MS = 1200
      * number is unchanged, so it is persisted per Session and only ever grows.
      */
     const EPOCH_KEY = 'dsh.composer-quill.epoch'
+    /** How many Sessions keep a turn counter before the smallest ones are dropped. */
+    const EPOCH_MAX = 40
     const turnEpoch = { sessionId: null, current: 0 }
 
     function readEpochMap() {
@@ -1486,6 +1545,16 @@ const COVERED_DEBOUNCE_MS = 1200
       const map = readEpochMap()
       const next = epochOf(sessionId) + 1
       map[sessionId] = next
+      // The map only ever grew: every Session the user ever opened kept a counter
+      // forever. Drop the smallest counters once it is larger than we need — a
+      // Session that comes back starts at zero, which costs one cache miss.
+      const sessions = Object.keys(map)
+      if (sessions.length > EPOCH_MAX) {
+        sessions
+          .sort((left, right) => (Number(map[left]) || 0) - (Number(map[right]) || 0))
+          .slice(0, sessions.length - EPOCH_MAX)
+          .forEach((stale) => { delete map[stale] })
+      }
       try {
         window.localStorage.setItem(EPOCH_KEY, JSON.stringify(map))
       } catch {
@@ -1679,9 +1748,12 @@ const COVERED_DEBOUNCE_MS = 1200
      * the safety net would ask about a different draft than the user sees;
      * walking the nodes keeps the line structure.
      */
-    const domDraft = () => {
-      const editor = editorEl()
-      if (editor === null) return ''
+    const domDraft = (node) => {
+      // The node is the composer this dock owns. Falling back to `editorEl()` here
+      // meant "whichever field has focus", and a second pane's unsent draft was
+      // sent as this Session's draft (and painted into an empty field).
+      const editor = node ?? editorEl()
+      if (editor === null || editor === undefined) return ''
       let out = ''
       const walk = (node) => {
         for (const child of node.childNodes) {
@@ -1883,6 +1955,20 @@ const COVERED_DEBOUNCE_MS = 1200
       // 编辑框自己的 min-height，提案撑高之前先存下来。
       // Parent we made positioned, so its own style can be put back.
       let target = null
+      // One entry per editor element, written before the first growth. A layer that is
+      // taken over by the next one handed its *grown* value back as "the original", and
+      // the empty composer stayed tall for good.
+      // Layers whose dock is still mounted. A layer that is not in here was left behind
+      // by a dock that unmounted without cleaning up: it belongs to nobody, and any
+      // dock may take the screen back from it.
+      const liveHosts = new Set()
+      const originalMinHeight = new WeakMap()
+      const rememberMinHeight = (editor) => {
+        if (editor === null || editor === undefined || typeof originalMinHeight !== 'object') return ''
+        const current = typeof editor.style?.minHeight === 'string' ? editor.style.minHeight : ''
+        if (!originalMinHeight.has(editor)) originalMinHeight.set(editor, current)
+        return originalMinHeight.get(editor) ?? ''
+      }
       let placeholderEl = null
       let placeholderDisplay = ''
 
@@ -1894,8 +1980,20 @@ const COVERED_DEBOUNCE_MS = 1200
         }
       }
 
+      // The placeholder belongs to one composer. Hiding "the first one in the document"
+      // hid another pane's hint whenever two composers were on screen.
+      const placeholderScope = (node) => {
+        let scope = node ?? null
+        for (let depth = 0; scope !== null && depth < 8; depth += 1) {
+          if (typeof scope.querySelector === 'function' && scope.querySelector('[data-composer-placeholder]') !== null) return scope
+          scope = scope.parentElement ?? null
+        }
+        return null
+      }
+
       const hidePlaceholder = () => {
-        const next = document.querySelector('[data-composer-placeholder]')
+        const scope = placeholderScope(target)
+        const next = scope !== null ? scope.querySelector('[data-composer-placeholder]') : null
         if (next === null) return
         if (next !== placeholderEl) {
           restorePlaceholder()
@@ -2150,6 +2248,7 @@ const COVERED_DEBOUNCE_MS = 1200
       const clear = () => {
         if (liveLayer === token) liveLayer = null
         if (host !== null) {
+          liveHosts.delete(host)
           host.remove()
           host = null
         }
@@ -2173,7 +2272,7 @@ const COVERED_DEBOUNCE_MS = 1200
         // second dock instance would draw a second ghost: start clean.
         sweepOthers()
         target = editor
-        restoreMinHeight = editor.style.minHeight || ''
+        restoreMinHeight = rememberMinHeight(editor)
         grownFor = -1
         growBlocked = false
         growBudget = 200
@@ -2181,6 +2280,7 @@ const COVERED_DEBOUNCE_MS = 1200
         host.setAttribute('data-composer-quill', 'layer')
         host.setAttribute('data-session', ownSession)
         host.setAttribute('aria-hidden', 'true')
+        liveHosts.add(host)
         // On <body>, fixed: the composer's own overflow clipped the tail after two lines
         // no matter how much height the text wanted. A viewport-anchored layer cannot be
         // clipped by an ancestor, and `place()` already works in viewport coordinates.
@@ -2282,6 +2382,15 @@ const COVERED_DEBOUNCE_MS = 1200
         if (textNode !== null && textNode.nodeValue !== text) textNode.nodeValue = text
         textEl.style.display = ''
         hidePlaceholder()
+        if (host !== null) {
+          const undo = () => {
+            if (target !== null && target !== undefined && target.style !== undefined) {
+              target.style.minHeight = restoreMinHeight
+            }
+            restorePlaceholder()
+          }
+          /** @type {{ __composerQuillUndo?: () => void }} */ (host).__composerQuillUndo = undo
+        }
         if (anchor === 'caret' && layoutCaret()) return
         layoutBox()
       }
@@ -2289,7 +2398,63 @@ const COVERED_DEBOUNCE_MS = 1200
       /** Remove every layer in the document, including ones this instance never made. */
       const sweep = () => {
         if (typeof document.querySelectorAll !== 'function') return
-        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) node.remove()
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          liveHosts.delete(node)
+          // A layer removed without undoing its edits leaves a tall empty composer and a
+          // placeholder that never comes back (measured: min-height 176px, placeholder
+          // display:none, 500ms after the sweep).
+          const undo = /** @type {{ __composerQuillUndo?: () => void }} */ (node).__composerQuillUndo
+          if (typeof undo === 'function') {
+            try {
+              undo()
+            } catch {
+              // A stale layer must not stop the sweep.
+            }
+          }
+          node.remove()
+        }
+        host = null
+        textEl = null
+        target = null
+      }
+
+      /**
+       * Is there anything left on screen that Esc should clean up? A live layer of this
+       * Session counts, and so does a layer whose dock is gone — that one is residue by
+       * definition. Another dock's live layer does not: Esc is not ours to swallow.
+       */
+      const hasResidue = (sessionId) => {
+        if (typeof document.querySelectorAll !== 'function') return false
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          if (!liveHosts.has(node)) return true
+          const owner = node.getAttribute('data-session')
+          if (sessionId === null || sessionId === undefined || owner === null || owner === '' || owner === sessionId) return true
+        }
+        return false
+      }
+
+      /**
+       * Remove the layers that belong to one Session — a dock that unmounted without
+       * cleaning up leaves its own residue behind, and Esc in that Session has to take
+       * the screen back. Another Session's layer is not ours to remove.
+       */
+      const sweepOwn = (sessionId) => {
+        if (typeof document.querySelectorAll !== 'function') return
+        for (const node of document.querySelectorAll('[data-composer-quill="layer"]')) {
+          const owner = node.getAttribute('data-session')
+          const alive = liveHosts.has(node)
+          if (alive && sessionId !== null && sessionId !== undefined && owner !== null && owner !== '' && owner !== sessionId) continue
+          const undo = /** @type {{ __composerQuillUndo?: () => void }} */ (node).__composerQuillUndo
+          if (typeof undo === 'function') {
+            try {
+              undo()
+            } catch {
+              // Same rule as sweep(): a stale layer must not break the escape hatch.
+            }
+          }
+          liveHosts.delete(node)
+          node.remove()
+        }
         host = null
         textEl = null
         target = null
@@ -2321,7 +2486,20 @@ const COVERED_DEBOUNCE_MS = 1200
         return true
       }
 
-      return { render, clear, sweep, claim, release, bind, isMounted: () => host !== null && host.isConnected, debug }
+      return {
+        render,
+        clear,
+        sweep,
+        sweepOwn,
+        hasResidue,
+        claim,
+        release,
+        bind,
+        isMounted: () => host !== null && host.isConnected,
+        /** Which Session the layer on screen belongs to (null = nothing on screen). */
+        visibleSession: () => (host === null || host.isConnected === false ? null : host.getAttribute('data-session')),
+        debug,
+      }
     }
 
 // --- hooks.js — concatenated into client.js by dev/tools/build-client.mjs ---
@@ -2722,9 +2900,27 @@ const COVERED_DEBOUNCE_MS = 1200
       const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
     // Shortcuts and edit events, restricted to the composer.
     React.useEffect(() => {
+      // "The editor" used to mean whichever composer had focus. With two composers on
+      // screen that made Tab in one pane accept the other pane's suggestion, and Esc
+      // abort the other pane's request.
+      const ownComposer = () => {
+        const id = latest.current?.sessionId
+        const own = id === null || id === undefined ? null : composerForDock(id)
+        return own ?? editorEl()
+      }
+      const inOwnEditor = (node) => {
+        const root = ownComposer()
+        return root !== null && node !== null && node !== undefined && (root === node || root.contains(node))
+      }
       const inEditor = (node) => {
-        const root = editorEl()
-        return root !== null && (node === root || root.contains(node))
+        if (inOwnEditor(node)) return true
+        // Keys pressed with the focus outside any composer still belong to us (Esc has
+        // to close the ghost from wherever the user is, issue #11). Only a *different*
+        // composer's keys are that dock's business.
+        const foreign = node !== null && node !== undefined && typeof node.closest === 'function'
+          ? node.closest('[data-composer-input]')
+          : null
+        return foreign === null
       }
       const onEdit = (event) => {
         // Only the composer's own IME session may suppress Tab: a composition
@@ -2738,7 +2934,13 @@ const COVERED_DEBOUNCE_MS = 1200
       const onCompositionEnd = () => { composing.current = false }
       const onKeyDown = (event) => {
         if (event.defaultPrevented || composing.current || event.isComposing || event.keyCode === 229) return
-        if (!inEditor(document.activeElement)) return
+        // Esc closes our ghost from anywhere: it only touches this dock's layer, so it
+        // cannot disturb another pane. Every other key acts only in our own composer —
+        // Tab in another pane used to accept this pane's suggestion.
+        const ownFocus = inOwnEditor(document.activeElement)
+        // Esc is handled wherever the focus is (issue #11): it only closes this dock's
+        // layer, so it cannot disturb another pane or swallow another dock's Esc.
+        if (!ownFocus && event.key !== 'Escape') return
         // Manual trigger: works even when automatic suggestions are off.
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.code === 'Space' || event.key === ' ')) {
           const live = latest.current
@@ -2753,8 +2955,12 @@ const COVERED_DEBOUNCE_MS = 1200
         }
         if (event.key === 'Enter') { dismissAll(); return }
         if (event.key === 'Escape') {
-          const residue = typeof document.querySelector === 'function'
-            && document.querySelector('[data-composer-quill="layer"]') !== null
+          // Residue is this Session's layer plus anything a dead dock left behind; a
+          // live layer in another pane is that pane's, and Esc stays out of its way.
+          const mineSession = latest.current?.sessionId
+          const residue = typeof ghostLayer.hasResidue === 'function'
+            ? ghostLayer.hasResidue(mineSession ?? undefined)
+            : false
           const phase = typeof ghost.getSnapshot === 'function' ? ghost.getSnapshot().phase : 'idle'
           if (closeOnEscape({ visible, residue, phase })) {
             event.preventDefault()
@@ -3094,7 +3300,12 @@ const COVERED_DEBOUNCE_MS = 1200
             const live = latest.current
             if (!live.composeEnabled || live.running || live.sessionId === null || live.manual) return
             if (composing.current) return
-            const text = domDraft()
+            // This dock's own composer, never "the focused one": the safety net used
+            // to pick up another pane's unsent draft and ask about it as this
+            // Session's draft.
+            const ownComposer = composerForDock(live.sessionId)
+            if (ownComposer === null) return
+            const text = domDraft(ownComposer)
             if (text.trim().length < MIN_DRAFT_CHARS) return
             if (dockBooking.current.switched !== null) {
               if (text === dockBooking.current.switched) return
@@ -3176,7 +3387,7 @@ const COVERED_DEBOUNCE_MS = 1200
               ghostLayer.clear()
               return
             }
-            dismissAll()
+            dismissAll({ anySession: true })
             if (!running && sessionId !== null && nextEnabled && draftEmpty && settings.mode !== 'manual') {
               // Nothing stored: this Session genuinely has no answer yet.
               const shown = ghost.getSnapshot()
@@ -3392,7 +3603,12 @@ const COVERED_DEBOUNCE_MS = 1200
           hydratedFor.current = marker
             // The store answered this exact question: a request for it would be pure
             // waste, so the request path consults this before spending a call.
-            servedFromStore.current = { key: `${kind}|${forDraft}`, at: Date.now() }
+            // The key carries the Session and the attachments: the same draft in
+            // another Session, or with a picture added, is a different question.
+            servedFromStore.current = {
+              key: `${sessionId}|${kind}|${forDraft}|${latest.current.attachmentKey ?? ''}`,
+              at: Date.now(),
+            }
           report('hydrated', { sessionId, draftLength: forDraft.length, detail: kind })
         }
         return shown
@@ -3415,7 +3631,16 @@ const COVERED_DEBOUNCE_MS = 1200
       latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
-      const ghostLayer = layer.current
+      /**
+     * The text of a composer element. `textarea`/`input` carry `.value`; the
+     * contenteditable the Host uses carries text nodes instead.
+     */
+    function composerText(node) {
+      const field = /** @type {any} */ (node)
+      return typeof field.value === 'string' ? field.value : String(field.textContent ?? '')
+    }
+
+    const ghostLayer = layer.current
       const { history, historyRef, bumpHistoryEpoch } = useComposerHistory(sessionId)
       // The switch is a preference; the streak is the store's own count.
       const suppressRewritesOn = settings.suppressRewrites !== false
@@ -3432,7 +3657,12 @@ const COVERED_DEBOUNCE_MS = 1200
         }
       }, [])
 
-      const dismissAll = React.useCallback(() => {
+      /**
+       * Stop the suggestion on screen and throw away whatever is in flight.
+       * `anySession` is for a Session switch: the request was made for the Session this
+       * dock used to be, and its frames must not land on the new one.
+       */
+      const dismissAll = React.useCallback((options) => {
         const shown = learnedShown.current
         if (shown !== null && shown.consumed !== true) {
           shown.consumed = true
@@ -3440,12 +3670,12 @@ const COVERED_DEBOUNCE_MS = 1200
           ghost.noteIgnored()
         }
         stopTimer()
-        ghost.cancel()
+        ghost.cancel(options?.anySession === true ? undefined : (sessionId ?? undefined))
         ghost.clear(sessionId ?? undefined)
         ghostLayer.clear()
-        // The store only clears its own Session, and a layer from a dock that never
-        // mounts again belongs to nobody: Esc has to take the screen back anyway.
-        if (typeof ghostLayer.sweep === 'function') ghostLayer.sweep()
+        // Only this Session's residue: sweeping the document used to clear a suggestion
+        // another pane was still looking at.
+        if (typeof ghostLayer.sweepOwn === 'function') ghostLayer.sweepOwn(sessionId ?? undefined)
       }, [stopTimer, ghost, ghostLayer, sessionId])
 
       /**
@@ -3503,9 +3733,11 @@ const COVERED_DEBOUNCE_MS = 1200
       // right after Tab inserted it, while the tracked draft still lags a frame.
       const liveText = (() => {
         try {
-          const node = editorEl()
+          // This dock's composer, not the focused one: reading the focused field
+          // made a suggestion built from another pane's draft look publishable here.
+          const node = composerForDock(sessionId)
           if (node === null || node === undefined) return draftBase
-          return typeof node.value === 'string' ? node.value : String(node.textContent ?? '')
+          return composerText(node)
         } catch {
           return draftBase
         }
@@ -3520,10 +3752,11 @@ const COVERED_DEBOUNCE_MS = 1200
         seenEditor.current = liveText
       }, [liveText])
       React.useEffect(() => {
-        const node = editorEl()
+        // Only this dock's composer: another pane's keystrokes must not repaint here.
+        const node = composerForDock(sessionId)
         if (node === null || node === undefined) return undefined
         const onInput = () => {
-          const now = typeof node.value === 'string' ? node.value : String(node.textContent ?? '')
+          const now = composerText(node)
           if (now === seenEditor.current) return
           // Same task as the keystroke: repaint the ghost now, then let the row
           // re-render behind it, so the two never describe different tails.
@@ -3552,7 +3785,7 @@ const COVERED_DEBOUNCE_MS = 1200
       // condition true (issue #10).
       const nextActive = nextVisible({
         nextEnabled, running, draftEmpty, kind: state.kind, sessionId,
-        storeSessionId: state.sessionId, current, alreadyInEditor,
+        storeSessionId: state.sessionId, current, alreadyInEditor, editorText: liveText,
       })
       const composeActive = composeVisible({
         composeEnabled,
@@ -3627,6 +3860,10 @@ const COVERED_DEBOUNCE_MS = 1200
         }
 
         if (nextActive) {
+          // Re-check the editor: the render this callback closes over was built before
+          // the first keystroke reached the DOM, and a next sentence belongs in an
+          // empty composer.
+          if (editorNow.trim() !== '') return false
           return insert(current) ? afterInsert(current, 'insert') : false
         }
         if (!composeActive) {
@@ -3703,7 +3940,8 @@ const COVERED_DEBOUNCE_MS = 1200
           }
           if (offer.path === 'insert') {
             try { document.execCommand('undo') } catch { /* older engines */ }
-            if (domDraft() === offer.before) return finish()
+            // Read this dock's composer, never the focused one.
+            if (domDraft(composerForDock(sessionId)) === offer.before) return finish()
           }
           if (typeof inputActions?.setDraft === "function" && inputActions.setDraft(offer.before) !== false) return finish()
           // Neither path worked: keep the offer so the user can try again.
@@ -3857,13 +4095,46 @@ const COVERED_DEBOUNCE_MS = 1200
 
     /** Settings → General: on/off, automatic or manual, pause and timeout. */
     /** The 消耗 group: today, lifetime, and a reset. */
+    /**
+     * A bounded number input that survives being cleared. `type="number"` reports ""
+     * for every intermediate state (empty, "-", "1e"), and clamping that on each
+     * keystroke made the field impossible to retype: delete the value and it jumped
+     * straight to the minimum.
+     */
+    function NumberField({ name, label, value, min, max, step, onCommit, style }) {
+      const [draft, setDraft] = React.useState(String(value))
+      React.useEffect(() => { setDraft(String(value)) }, [value])
+      const commit = () => {
+        const number = Number(draft)
+        if (draft.trim() === '' || !Number.isFinite(number)) {
+          setDraft(String(value))
+          return
+        }
+        const bounded = Math.min(max, Math.max(min, Math.round(number)))
+        setDraft(String(bounded))
+        if (bounded !== value) onCommit(bounded)
+      }
+      return h('input', {
+        'data-composer-quill': name,
+        'aria-label': label,
+        type: 'number',
+        min,
+        max,
+        step,
+        value: draft,
+        style,
+        onChange: (event) => setDraft(event.target.value),
+        onBlur: commit,
+        onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); commit() } },
+      })
+    }
+
     function UsagePanel(props) {
       const { t } = props
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const [snap, setSnap] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [failed, setFailed] = React.useState(null)
-
       const reload = React.useCallback(() => {
         const controller = new AbortController()
         fetchUsage(sessionId, controller.signal)
@@ -3888,7 +4159,7 @@ const COVERED_DEBOUNCE_MS = 1200
         return h('div', {
           'data-composer-quill': 'usage-panel',
           style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' },
-        }, failed === null ? t('usage.loading') : `${t('usage.failed')}：${failed}`)
+        }, failed === null ? t('usage.loading') : t('usage.failedDetail').replace('{detail}', String(failed)))
       }
 
       const uncosted = snap.lifetime?.uncosted ?? 0
@@ -4098,7 +4369,7 @@ const COVERED_DEBOUNCE_MS = 1200
           onChange: (event) => config.set({ language: event.target.value }),
           style: { ...fieldStyle, width: '132px' },
         },
-          h('option', { value: 'auto' }, `${t('settings.language.auto')}（${browserLocale() || 'zh'}）`),
+          h('option', { value: 'auto' }, t('settings.language.autoWith').replace('{locale}', browserLocale() || 'zh')),
           h('option', { value: 'zh' }, '中文'),
           h('option', { value: 'en' }, 'English'))),
 
@@ -4120,31 +4391,29 @@ const COVERED_DEBOUNCE_MS = 1200
 
         section(t('settings.section.pace')),
         row(t('settings.debounce'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-debounce',
-            'aria-label': t('settings.debounce'),
-            type: 'number',
+          h(NumberField, {
+            name: 'settings-debounce',
+            label: t('settings.debounce'),
             min: 80,
             max: 2000,
             step: 50,
             value: settings.debounceMs,
-            onChange: (event) => config.set({ debounceMs: Number(event.target.value) }),
+            onCommit: (next) => config.set({ debounceMs: next }),
             style: { ...fieldStyle, width: '84px' },
           }),
-          h('span', { style: hintStyle }, 'ms'))),
+          h('span', { style: hintStyle }, t('settings.unitMs')))),
         row(t('settings.timeout'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-timeout',
-            'aria-label': t('settings.timeout'),
-            type: 'number',
+          h(NumberField, {
+            name: 'settings-timeout',
+            label: t('settings.timeout'),
             min: 3000,
             max: 60000,
             step: 1000,
             value: settings.timeoutMs,
-            onChange: (event) => config.set({ timeoutMs: Number(event.target.value) }),
+            onCommit: (next) => config.set({ timeoutMs: next }),
             style: { ...fieldStyle, width: '96px' },
           }),
-          h('span', { style: hintStyle }, 'ms'))),
+          h('span', { style: hintStyle }, t('settings.unitMs')))),
 
         section(t('settings.section.keys')),
         h('div', { style: hintStyle }, t('settings.manualHint')),

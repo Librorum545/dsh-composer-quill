@@ -43,7 +43,12 @@
           hydratedFor.current = marker
             // The store answered this exact question: a request for it would be pure
             // waste, so the request path consults this before spending a call.
-            servedFromStore.current = { key: `${kind}|${forDraft}`, at: Date.now() }
+            // The key carries the Session and the attachments: the same draft in
+            // another Session, or with a picture added, is a different question.
+            servedFromStore.current = {
+              key: `${sessionId}|${kind}|${forDraft}|${latest.current.attachmentKey ?? ''}`,
+              at: Date.now(),
+            }
           report('hydrated', { sessionId, draftLength: forDraft.length, detail: kind })
         }
         return shown
@@ -66,7 +71,16 @@
       latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
-      const ghostLayer = layer.current
+      /**
+     * The text of a composer element. `textarea`/`input` carry `.value`; the
+     * contenteditable the Host uses carries text nodes instead.
+     */
+    function composerText(node) {
+      const field = /** @type {any} */ (node)
+      return typeof field.value === 'string' ? field.value : String(field.textContent ?? '')
+    }
+
+    const ghostLayer = layer.current
       const { history, historyRef, bumpHistoryEpoch } = useComposerHistory(sessionId)
       // The switch is a preference; the streak is the store's own count.
       const suppressRewritesOn = settings.suppressRewrites !== false
@@ -83,7 +97,12 @@
         }
       }, [])
 
-      const dismissAll = React.useCallback(() => {
+      /**
+       * Stop the suggestion on screen and throw away whatever is in flight.
+       * `anySession` is for a Session switch: the request was made for the Session this
+       * dock used to be, and its frames must not land on the new one.
+       */
+      const dismissAll = React.useCallback((options) => {
         const shown = learnedShown.current
         if (shown !== null && shown.consumed !== true) {
           shown.consumed = true
@@ -91,12 +110,12 @@
           ghost.noteIgnored()
         }
         stopTimer()
-        ghost.cancel()
+        ghost.cancel(options?.anySession === true ? undefined : (sessionId ?? undefined))
         ghost.clear(sessionId ?? undefined)
         ghostLayer.clear()
-        // The store only clears its own Session, and a layer from a dock that never
-        // mounts again belongs to nobody: Esc has to take the screen back anyway.
-        if (typeof ghostLayer.sweep === 'function') ghostLayer.sweep()
+        // Only this Session's residue: sweeping the document used to clear a suggestion
+        // another pane was still looking at.
+        if (typeof ghostLayer.sweepOwn === 'function') ghostLayer.sweepOwn(sessionId ?? undefined)
       }, [stopTimer, ghost, ghostLayer, sessionId])
 
       /**
@@ -154,9 +173,11 @@
       // right after Tab inserted it, while the tracked draft still lags a frame.
       const liveText = (() => {
         try {
-          const node = editorEl()
+          // This dock's composer, not the focused one: reading the focused field
+          // made a suggestion built from another pane's draft look publishable here.
+          const node = composerForDock(sessionId)
           if (node === null || node === undefined) return draftBase
-          return typeof node.value === 'string' ? node.value : String(node.textContent ?? '')
+          return composerText(node)
         } catch {
           return draftBase
         }
@@ -171,10 +192,11 @@
         seenEditor.current = liveText
       }, [liveText])
       React.useEffect(() => {
-        const node = editorEl()
+        // Only this dock's composer: another pane's keystrokes must not repaint here.
+        const node = composerForDock(sessionId)
         if (node === null || node === undefined) return undefined
         const onInput = () => {
-          const now = typeof node.value === 'string' ? node.value : String(node.textContent ?? '')
+          const now = composerText(node)
           if (now === seenEditor.current) return
           // Same task as the keystroke: repaint the ghost now, then let the row
           // re-render behind it, so the two never describe different tails.
@@ -203,7 +225,7 @@
       // condition true (issue #10).
       const nextActive = nextVisible({
         nextEnabled, running, draftEmpty, kind: state.kind, sessionId,
-        storeSessionId: state.sessionId, current, alreadyInEditor,
+        storeSessionId: state.sessionId, current, alreadyInEditor, editorText: liveText,
       })
       const composeActive = composeVisible({
         composeEnabled,
@@ -278,6 +300,10 @@
         }
 
         if (nextActive) {
+          // Re-check the editor: the render this callback closes over was built before
+          // the first keystroke reached the DOM, and a next sentence belongs in an
+          // empty composer.
+          if (editorNow.trim() !== '') return false
           return insert(current) ? afterInsert(current, 'insert') : false
         }
         if (!composeActive) {
@@ -354,7 +380,8 @@
           }
           if (offer.path === 'insert') {
             try { document.execCommand('undo') } catch { /* older engines */ }
-            if (domDraft() === offer.before) return finish()
+            // Read this dock's composer, never the focused one.
+            if (domDraft(composerForDock(sessionId)) === offer.before) return finish()
           }
           if (typeof inputActions?.setDraft === "function" && inputActions.setDraft(offer.before) !== false) return finish()
           // Neither path worked: keep the offer so the user can try again.
@@ -508,13 +535,46 @@
 
     /** Settings → General: on/off, automatic or manual, pause and timeout. */
     /** The 消耗 group: today, lifetime, and a reset. */
+    /**
+     * A bounded number input that survives being cleared. `type="number"` reports ""
+     * for every intermediate state (empty, "-", "1e"), and clamping that on each
+     * keystroke made the field impossible to retype: delete the value and it jumped
+     * straight to the minimum.
+     */
+    function NumberField({ name, label, value, min, max, step, onCommit, style }) {
+      const [draft, setDraft] = React.useState(String(value))
+      React.useEffect(() => { setDraft(String(value)) }, [value])
+      const commit = () => {
+        const number = Number(draft)
+        if (draft.trim() === '' || !Number.isFinite(number)) {
+          setDraft(String(value))
+          return
+        }
+        const bounded = Math.min(max, Math.max(min, Math.round(number)))
+        setDraft(String(bounded))
+        if (bounded !== value) onCommit(bounded)
+      }
+      return h('input', {
+        'data-composer-quill': name,
+        'aria-label': label,
+        type: 'number',
+        min,
+        max,
+        step,
+        value: draft,
+        style,
+        onChange: (event) => setDraft(event.target.value),
+        onBlur: commit,
+        onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); commit() } },
+      })
+    }
+
     function UsagePanel(props) {
       const { t } = props
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const [snap, setSnap] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [failed, setFailed] = React.useState(null)
-
       const reload = React.useCallback(() => {
         const controller = new AbortController()
         fetchUsage(sessionId, controller.signal)
@@ -539,7 +599,7 @@
         return h('div', {
           'data-composer-quill': 'usage-panel',
           style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' },
-        }, failed === null ? t('usage.loading') : `${t('usage.failed')}：${failed}`)
+        }, failed === null ? t('usage.loading') : t('usage.failedDetail').replace('{detail}', String(failed)))
       }
 
       const uncosted = snap.lifetime?.uncosted ?? 0
@@ -749,7 +809,7 @@
           onChange: (event) => config.set({ language: event.target.value }),
           style: { ...fieldStyle, width: '132px' },
         },
-          h('option', { value: 'auto' }, `${t('settings.language.auto')}（${browserLocale() || 'zh'}）`),
+          h('option', { value: 'auto' }, t('settings.language.autoWith').replace('{locale}', browserLocale() || 'zh')),
           h('option', { value: 'zh' }, '中文'),
           h('option', { value: 'en' }, 'English'))),
 
@@ -771,31 +831,29 @@
 
         section(t('settings.section.pace')),
         row(t('settings.debounce'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-debounce',
-            'aria-label': t('settings.debounce'),
-            type: 'number',
+          h(NumberField, {
+            name: 'settings-debounce',
+            label: t('settings.debounce'),
             min: 80,
             max: 2000,
             step: 50,
             value: settings.debounceMs,
-            onChange: (event) => config.set({ debounceMs: Number(event.target.value) }),
+            onCommit: (next) => config.set({ debounceMs: next }),
             style: { ...fieldStyle, width: '84px' },
           }),
-          h('span', { style: hintStyle }, 'ms'))),
+          h('span', { style: hintStyle }, t('settings.unitMs')))),
         row(t('settings.timeout'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-timeout',
-            'aria-label': t('settings.timeout'),
-            type: 'number',
+          h(NumberField, {
+            name: 'settings-timeout',
+            label: t('settings.timeout'),
             min: 3000,
             max: 60000,
             step: 1000,
             value: settings.timeoutMs,
-            onChange: (event) => config.set({ timeoutMs: Number(event.target.value) }),
+            onCommit: (next) => config.set({ timeoutMs: next }),
             style: { ...fieldStyle, width: '96px' },
           }),
-          h('span', { style: hintStyle }, 'ms'))),
+          h('span', { style: hintStyle }, t('settings.unitMs')))),
 
         section(t('settings.section.keys')),
         h('div', { style: hintStyle }, t('settings.manualHint')),
