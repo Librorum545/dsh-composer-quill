@@ -156,6 +156,29 @@ check('host exports name/inject/apply', () => {
   assert.equal(typeof host.apply, 'function')
 })
 
+check('a clipped draft keeps the end, because that is where the completion goes', () => {
+  const head = 'x'.repeat(6100)
+  const clipped = host.__test.tailOfDraft(`${head}TAILMARK`)
+  assert.equal(Array.from(clipped).length, host.__test.MAX_DRAFT_CHARS)
+  assert.ok(clipped.endsWith('TAILMARK'), 'the tail must survive the clip')
+  assert.equal(host.__test.tailOfDraft('短'), '短')
+  assert.equal(host.__test.tailOfDraft(undefined), '')
+})
+
+check('text quoted into a prompt says when it was cut', () => {
+  assert.equal(host.__test.clipForPrompt('abcdef', 3), 'abc…')
+  assert.equal(host.__test.clipForPrompt('abc', 3), 'abc')
+  assert.equal(host.__test.clipForPrompt('中文句子', 2), '中文…')
+})
+
+check('a real session id survives the beacon clamp', () => {
+  const id = 'session-2a6a125c-ae66-4b14-a422-8c4065c56260'
+  assert.equal(id.length, 44)
+  assert.equal(host.__test.clampSessionId(id), id)
+  assert.equal(Array.from(host.__test.clampSessionId('s'.repeat(500))).length, host.__test.MAX_SESSION_ID_CHARS)
+  assert.equal(host.__test.clampSessionId(undefined), null)
+})
+
 check('parseCandidates reads a JSON object', () => {
   assert.deepEqual(host.__test.parseCandidates('{"candidates":["继续","换个思路"]}'), ['继续', '换个思路'])
 })
@@ -3695,6 +3718,28 @@ group('host: stream telemetry')
     }
   }
 
+  checkAsync('a draft longer than the cap still reaches the model at its end', () => withTempState(async () => {
+    const seen = []
+    const ctx = mkCtx(() => [
+      { type: 'text-delta', text: '，再确认一下最后一行的编号。' },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ], 'probe-long-draft')
+    const original = ctx.llm.stream
+    ctx.llm.stream = function stream(options) {
+      seen.push(options)
+      return original.call(this, options)
+    }
+    const draft = `HEADMARK${'H'.repeat(6100)}TAILMARK`
+    const res = mkRes()
+    // A probe session writes to its own log, so this check cannot land a row in the
+    // file the telemetry checks below count.
+    await composeStream(ctx, { sessionId: 'probe-long-draft', draft, receivedAt: Date.now() }, res, new AbortController().signal)
+    assert.equal(seen.length, 1, 'the model is called once')
+    const text = JSON.stringify(seen[0].messages)
+    assert.ok(text.includes('TAILMARK'), 'the end of the draft reaches the model')
+    assert.ok(!text.includes('HEADMARK'), 'the far head of the draft is clipped away')
+  }))
+
   await checkAsync('a streamed compose leaves one terminal line that says it painted', async () => {
     await withTempState(async (dir) => {
       const res = mkRes()
@@ -3725,6 +3770,8 @@ group('host: stream telemetry')
       // The old single `ms` hid whether the wait was the model or the plumbing.
       const firsts = await readTrace(dir, 'first-delta')
       assert.equal(firsts.length, 1)
+      // The log file is shared; a row that cannot name its session cannot be counted.
+      assert.equal(firsts[0].sessionId, 's-trace')
       assert.equal(typeof firsts[0].modelMs, 'number')
       assert.ok(firsts[0].queueMs >= 25, 'queueMs covers the part before the model call')
 
