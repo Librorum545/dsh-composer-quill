@@ -4,7 +4,7 @@
 
 ## 0.33.x
 
-### 未发布
+### 0.33.15
 
 - `/composer-quill/usage`、`/composer-quill/models` 不再把所有失败都答成 500：请求体不是 JSON 仍是 400、超过 48 KB 仍是 413，只有真正的服务端失败才是 5xx，且 5xx 的响应体只留一句「see the composer-quill log for details」——provider 的请求片段、配额数字与上游 host 只进本地日志。
 - 同一请求的等待者不再收到生产者那边的内部错误文本：写入失败、socket 断开这类错误现在只写给日志，浏览器拿到的仍是 `prediction failed` / `cancelled`。顺带把生产者的 promise 标记为已处理，否则一次写入异常就是一个未处理拒绝，在 Electron 里会带走整个进程。

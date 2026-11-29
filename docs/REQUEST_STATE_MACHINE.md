@@ -2,7 +2,7 @@
 
 > **状态：已实施（0.31.33）。** `request()` 先问 `gateFor()`，再按返回的 `effects` 执行；顺序写法的闸门链已删除。
 >
-> 适用版本：0.33.14 ｜ `gateFor()` 与 `request()` 相邻（`client/hooks.js`）
+> 适用版本：0.33.15 ｜ `gateFor()` 与 `request()` 相邻（`client/hooks.js`）
 >
 > **行号说明**：下表「现状行」是 0.31.65 单文件 `client.js` 的行号。0.32.0 起 `client.js` 由 `client/` 九个源文件拼接生成（开头多 9 行分隔注释），行号整体后移；按函数名（`gateFor` / `request`）在 `client/hooks.js` 里查找更稳。
 
