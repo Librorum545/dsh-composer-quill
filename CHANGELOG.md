@@ -4,6 +4,12 @@
 
 ## 0.33.x
 
+### 未发布（错误码与转发）
+
+- `/composer-quill/usage`、`/composer-quill/models` 不再把所有失败都答成 500：请求体不是 JSON 仍是 400、超过 48 KB 仍是 413，只有真正的服务端失败才是 5xx，且 5xx 的响应体只留一句「see the composer-quill log for details」——provider 的请求片段、配额数字与上游 host 只进本地日志。
+- 同一请求的等待者不再收到生产者那边的内部错误文本：写入失败、socket 断开这类错误现在只写给日志，浏览器拿到的仍是 `prediction failed` / `cancelled`。顺带把生产者的 promise 标记为已处理，否则一次写入异常就是一个未处理拒绝，在 Electron 里会带走整个进程。
+- 新增三条单测（坏 JSON 与超限各自的状态码、5xx 不复述 provider 文本、provider 弄坏模型列表时不把它的原话发给浏览器）与一条（等待者只被告知失败）；四条变异各自打红。
+
 ### 0.33.14
 合并 [#13](https://github.com/yugyq/dsh-composer-quill/pull/13)（Librorum545）：设置面板重排、三个快捷键可录制、忽略次数可选 0/1/2，以及手动快捷键的两个真 bug。
 

@@ -129,6 +129,8 @@ start{full} → done{reason:'unchanged', cached:true}  // 缓存里记着「无�
 
 SSE 路径的状态码在 `flushHeaders()` 之前确定：会话不活会在发流之前就返回 409，而不是伪装成 200 + error 帧。
 
+同一套映射也用在 `/composer-quill/history`、`/usage`、`/models`：4xx 保留原义（`invalid-request` / `body-too-large`），5xx 只回一句「see the composer-quill log for details」——provider 的原文（请求片段、配额数字、上游 host）只进本地日志，不进响应体。
+
 ## 3. `POST /composer-quill/history`
 
 ```json
@@ -147,7 +149,7 @@ SSE 路径的状态码在 `flushHeaders()` 之前确定：会话不活会在发�
 
 ## 4. `POST /composer-quill/beacon`
 
-浏览器侧诊断，字段受限（`event` ≤40 字符、`sessionId` ≤40 字符），仅写本地日志：
+浏览器侧诊断，字段受限（`event` ≤40 字符、`sessionId` ≤64 字符），仅写本地日志：
 
 ```json
 { "event": "dock-state", "sessionId": "session-…", "build": "0.31.19", "detail": "{…}" }

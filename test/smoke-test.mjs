@@ -3972,6 +3972,93 @@ group('host: usage')
     assert.equal(listed, 1, 'the second call is served from the cache')
   })
 
+  await checkAsync('a broken body is the caller\'s error, not a server failure', async () => {
+    const { handleUsage } = host.__test
+    // The route used to answer 500 for everything, so a client that sent broken JSON
+    // could not tell its own mistake from the Host being down.
+    const askUsage = (chunks) => new Promise((resolve) => {
+      const req = new EventEmitter()
+      req.method = 'POST'
+      req.socket = { remoteAddress: '127.0.0.1' }
+      req.headers = {
+        'content-type': 'application/json',
+        'sec-fetch-site': 'same-origin',
+        'x-composer-quill-client': '1',
+        host: 'localhost',
+        'x-composer-quill-token': 'test-token',
+      }
+      const res = new EventEmitter()
+      res.statusCode = 0
+      res.writableEnded = false
+      res.destroyed = false
+      res.setHeader = () => {}
+      res.end = (payload) => { res.writableEnded = true; resolve({ status: res.statusCode, body: payload }) }
+      handleUsage('test-token', req, res)
+      for (const chunk of chunks) req.emit('data', Buffer.from(chunk))
+      req.emit('end')
+    })
+
+    const broken = await askUsage(['{not json'])
+    assert.equal(broken.status, 400, 'a body that is not JSON is the caller\'s 400')
+    const error = JSON.parse(broken.body).error
+    assert.equal(error.code, 'invalid-request')
+    assert.ok(error.message.includes('not valid JSON'), error.message)
+
+    const huge = await askUsage(['x'.repeat(30000), 'y'.repeat(30000)])
+    assert.equal(huge.status, 413, 'a body past the cap keeps its status')
+    assert.equal(JSON.parse(huge.body).error.code, 'body-too-large')
+  })
+
+  check('a provider failure is described, not quoted', () => {
+    const { failureOutcome } = host.__test
+    const provider = Object.assign(new Error('KX-LEAK 429 for key sk-live-abcdef'), { statusCode: 502 })
+    const outcome = failureOutcome(provider, 'usage')
+    assert.equal(outcome.statusCode, 502, 'the status still says what happened')
+    assert.equal(outcome.code, 'usage-failed')
+    assert.equal(outcome.message.includes('KX-LEAK'), false, 'provider text stays in the log')
+    assert.ok(outcome.message.includes('usage failed'), outcome.message)
+
+    const noStatus = failureOutcome(new Error('KX-LEAK 连接被重置'), 'models')
+    assert.equal(noStatus.statusCode, 500, 'an error with no status is a server failure')
+    assert.equal(noStatus.message.includes('KX-LEAK'), false, 'and it is not quoted either')
+    assert.equal(noStatus.code, 'models-failed')
+  })
+
+  await checkAsync('a provider that breaks the model list does not hand its text to the browser', async () => {
+    const { handleModels, resetModelsCache } = host.__test
+    // A warm list from an earlier check would answer before the provider is asked.
+    resetModelsCache()
+    const broken = { name: 'broken' }
+    Object.defineProperty(broken, 'id', { get() { throw new Error('KX-LEAK adapter exploded') } })
+    const ctx = { llm: { listProviders: () => [broken], listModels: async () => [] } }
+    const ask = () => new Promise((resolve) => {
+      const req = new EventEmitter()
+      req.method = 'POST'
+      req.socket = { remoteAddress: '127.0.0.1' }
+      req.headers = {
+        'content-type': 'application/json',
+        'sec-fetch-site': 'same-origin',
+        'x-composer-quill-client': '1',
+        host: 'localhost',
+        'x-composer-quill-token': 'test-token',
+      }
+      const res = new EventEmitter()
+      res.statusCode = 0
+      res.writableEnded = false
+      res.destroyed = false
+      res.setHeader = () => {}
+      res.end = (payload) => { res.writableEnded = true; resolve({ status: res.statusCode, body: payload }) }
+      handleModels(ctx, 'test-token', req, res)
+      req.emit('data', Buffer.from('{}'))
+      req.emit('end')
+    })
+    const answer = await ask()
+    assert.equal(answer.status, 500)
+    assert.equal(answer.body.includes('KX-LEAK'), false, 'the provider text never leaves the log')
+    assert.equal(JSON.parse(answer.body).error.code, 'models-failed')
+  })
+
+
   check('cost uses the cache-hit rate for cached input', () => {
     const offPeak = new Date(Date.UTC(2026, 10, 22, 12, 0))
     const cost = estimateCost({
@@ -4346,6 +4433,43 @@ group('host: stream telemetry')
       assert.equal(lates[0].finish, 'stop')
     })
   })
+
+  await checkAsync('a waiter is told that it failed, never what the producer said', async () => {
+    await withTempState(async () => {
+      const draft = '把这段报错按时间顺序整理成三条要点'
+      const ctx = mkCtx(async function* () {
+        // Slow enough that the second caller joins while this one is still running.
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        yield { type: 'text-delta', text: '，先按时间顺序列出来。' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })
+      // A producer that dies while writing leaves its promise rejected with whatever
+      // the write said (a socket error, a closed file). The waiter that never paid for
+      // that call must not receive that text — it goes to the log, not the browser.
+      const producerRes = mkRes()
+      const innerWrite = producerRes.write
+      producerRes.write = (chunk) => {
+        // The socket dies on the last frame: everything before it reached the browser.
+        // Both the answer frame and the apology frame fail: the rejection then escapes
+        // the producer entirely, which is the only way a waiter sees one.
+        if (/event: (final|error)/.test(String(chunk))) throw new Error('KX-LEAK write EPIPE on sk-live-abcdef')
+        return innerWrite(chunk)
+      }
+      // Attach the handler now: a rejection nobody is holding yet is an unhandled
+      // rejection, and Node turns that into a process-wide crash.
+      const producer = composeStream(ctx, { sessionId: 's-trace', draft }, producerRes, new AbortController().signal).catch((error) => error)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const waiterRes = mkRes()
+      const waiter = composeStream(ctx, { sessionId: 's-trace', draft }, waiterRes, new AbortController().signal)
+      await producer
+      await waiter
+      const frames = waiterRes.frames()
+      assert.equal(frames.includes('KX-LEAK'), false, 'the producer text stays in the log')
+      assert.equal(frames.includes('sk-live'), false)
+      assert.ok(frames.includes('error'), frames)
+    })
+  })
+
 
   await checkAsync('a call nobody is left waiting for is stopped, not finished', async () => {
     await withTempState(async (dir) => {

@@ -2173,7 +2173,10 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
       if (shared instanceof Error) {
         trace('compose-stream-error', { message: shared.message.slice(0, 120) })
         status = 'error'
-        send('error', { message: shared.message })
+        // The producer's error text is provider prose: request fragments, quota
+        // numbers, sometimes the upstream URL. It goes to the log above, never to a
+        // browser that was not even the one that paid for the call.
+        send('error', { message: shared?.[ABORTED] === true ? 'cancelled' : 'prediction failed' })
         res.end()
         return
       }
@@ -2205,10 +2208,16 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
     const workTimer = setTimeout(() => entry.controller.abort(cancelled()), REQUEST_TIMEOUT_MS)
     workTimer.unref?.()
     entry.work = produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, session, send, locale, forced, route: override, receivedAt, signal: entry.controller.signal, progress, attachments: attached, attachmentTotal: attachmentCount })
+    // A producer can still reject if writing its own frame throws (a socket that closed
+    // under it). Nobody may be waiting by then, and an unhandled rejection takes the
+    // whole Host process down in Electron: settle and mark it handled here, while the
+    // waiters below still receive the rejection.
+    entry.work
       .finally(() => {
         entry.settled = true
         clearTimeout(workTimer)
       })
+      .catch(() => {})
     composeInFlight.set(key, entry)
     try {
       await withAbort(entry.work, signal)
@@ -2848,6 +2857,28 @@ function respond(res, statusCode, payload) {
   res.end(JSON.stringify(payload))
 }
 
+/**
+ * Status and body for a thrown route error. A 4xx keeps the caller's own message —
+ * it describes their request, and they are the only one who can fix it. A 5xx is
+ * replaced by one generic line: provider errors carry request fragments and quota
+ * details, which belong in the local log rather than in a response body.
+ */
+function failureOutcome(error, label) {
+  if (error?.[ABORTED] === true) {
+    return { statusCode: 499, code: 'cancelled', message: 'request cancelled' }
+  }
+  const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500
+  if (statusCode >= 500) {
+    return { statusCode, code: `${label}-failed`, message: `${label} failed; see the composer-quill log for details` }
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  return {
+    statusCode,
+    code: statusCode === 413 ? 'body-too-large' : 'invalid-request',
+    message: message.slice(0, 200),
+  }
+}
+
 /** True when the request's Host header names this machine. */
 /**
  * Is this request coming from this machine? The socket is the only part of a request a
@@ -3048,6 +3079,8 @@ function historyOf(events, limit = 200) {
 
 /** The route list behind Settings → 续笔 → 模型. Cached: providers are stable. */
 let modelsCache = { at: 0, value: null }
+/** Test hook: a warm list would hide a broken provider behind a cached answer. */
+const resetModelsCache = () => { modelsCache = { at: 0, value: null } }
 const MODELS_TTL_MS = 60_000
 
 /**
@@ -3095,7 +3128,9 @@ async function handleModels(ctx, token, req, res) {
     respond(res, 200, value)
   } catch (error) {
     modelsCache = { at: 0, value: null }
-    respond(res, 500, { error: { code: 'models-failed', message: String(error?.message ?? error).slice(0, 200) } })
+    // Same rule as `/usage`: a 5xx body says what happened, never what the provider said.
+    const outcome = failureOutcome(error, 'models')
+    respond(res, outcome.statusCode, { error: { code: outcome.code, message: outcome.message } })
   }
 }
 
@@ -3130,7 +3165,12 @@ async function handleUsage(token, req, res) {
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
     respond(res, 200, usageSnapshot({ sessionId }))
   } catch (error) {
-    respond(res, 500, { error: { code: 'usage-failed', message: String(error?.message ?? error).slice(0, 200) } })
+    // A malformed body is the caller's fault, not a server failure: this catch used to
+    // answer 500 for every case, so a client that sent broken JSON could not tell its
+    // own mistake from the Host being down. 5xx bodies stay generic — a provider error
+    // carries request fragments and quota details that belong in the local log.
+    const outcome = failureOutcome(error, 'usage')
+    respond(res, outcome.statusCode, { error: { code: outcome.code, message: outcome.message } })
   }
 }
 
@@ -3314,7 +3354,7 @@ function cacheEntries() {
   }))
 }
 
-export const __test = { handleModels, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+export const __test = { handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 
