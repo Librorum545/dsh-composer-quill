@@ -223,6 +223,26 @@ const voiceScenarios = [
     subject: 'migrate',
   },
   {
+    // The transcript is copied from Librorum545's replay in #14 (public issue text), so a
+    // result here is comparable to his 10/102 instead of to my own invented scenario.
+    id: 'librorum-zh',
+    label: '#14 的原始转录（助手分派 + 等待/验收位）',
+    draft: '好',
+    context: JSON.stringify([
+      { role: 'user', text: '日志里这两条报错看着像同一个根因，但我不确定是不是同一个进程。' },
+      {
+        role: 'assistant',
+        text: '## 结论\n\n两条是同源的：`runner` 在第一个子进程退出后复用了句柄，第二次调用落在已经关闭的管道上。换工具插件绕不过去，只有升级或重装能解决。\n\n## 修好之前怎么过日子\n\n- **插件市场**：先关掉实验版索引，用你已装的那个市场 tab；索引数据本身是健康的（我实测过 200 条、format 1、内容是最新构建）。\n- **命令执行**：暂时没有旁路。`subprocess` 是核心服务，换哪个工具插件都会踩同一个 runner，这也解释了为什么我这边连读文件都挂。\n\n## 我这边已经做过/没做的事\n\n- 做：翻了两条报错的调用栈；重跑了三遍最小用例（三次都复现）；对比了 0.5.5 和 0.6.0 的打包清单。\n- 没做：没有改 `subprocess` 的配置；没有动你工作区里的文件；没有替你装 0.6.0，因为要先确认覆盖安装会不会把现有插件冲掉。\n\n要不要我陪你走第 1 步？你跑安装器的时候我可以在这儿等，装完你回来说一声，我立刻验两件事：插件列表能不能出来、命令执行能不能起来。',
+      },
+    ]),
+    digest: { goals: ['确认两条报错是否同源'], names: ['subprocess', 'runner'], decisions: ['升级或重装'] },
+    style: styleZh,
+    assistant: '要不要我陪你走第 1 步？你跑安装器的时候我可以在这儿等，装完你回来说一声，我立刻验两件事：插件列表能不能出来、命令执行能不能起来。',
+    language: 'Chinese',
+    expect: 'append',
+    subject: 'runner',
+  },
+  {
     id: 'execute-zh',
     label: '同一领域的对照：助手自己动手、只要用户给个数',
     draft: '好',
@@ -397,7 +417,11 @@ const nextScenarios = [
 
 const VOICE_MODE = process.argv.includes('--voice') || process.argv.includes('--voice-only')
 const VOICE_ONLY = process.argv.includes('--voice-only')
-const runScenarios = VOICE_MODE ? (VOICE_ONLY ? voiceScenarios : [...voiceScenarios, ...scenarios]) : scenarios
+const ONLY = (process.argv.find((arg) => arg.startsWith('--scenario=')) ?? '').slice('--scenario='.length)
+const pick = (list) => (ONLY === '' ? list : list.filter((scenario) => scenario.id === ONLY))
+const runScenarios = VOICE_MODE
+  ? pick(VOICE_ONLY ? voiceScenarios : [...voiceScenarios, ...scenarios])
+  : pick(scenarios)
 const runVariants = VOICE_MODE ? shippedVariants : variants
 
 if (!VOICE_MODE) for (const scenario of nextScenarios) {
