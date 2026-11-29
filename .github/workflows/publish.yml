@@ -34,7 +34,7 @@ jobs:
       # token in scope, so an npm compromise would reach every release.
       - name: Use an npm that supports trusted publishing
         run: |
-          npm install -g npm@11.5.3
+          npm install -g npm@11.21.3
           npm --version
 
       # A tag that disagrees with package.json would publish the wrong version. A manual
