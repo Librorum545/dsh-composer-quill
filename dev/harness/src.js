@@ -257,9 +257,6 @@ const labels = {
   'glue.label': '{label}：{value}',
   'glue.dot': ' · ',
   'usage.line': '{calls} 次 · {input} 入 · {output} 出 · {cost}',
-  'usage.uncosted': '未计价',
-  'usage.price': '按价目',
-  'usage.holidayNote': '节假日按工作日计价',
   'status.prefix': '建议：',
   'settings.title': '续笔',
 }

@@ -4,6 +4,10 @@
 
 ## 0.33.x
 
+### 未发布
+
+- 新增可选的「抓取建议尾巴」（设置 → 续笔，默认关）：开启后每条建议往本地日志写一行，含尾巴前 60 字、草稿长度与 FNV-1a 哈希——**不写草稿原文**、不联网、随 2 MB 轮转。动机写在 [issue #14](https://github.com/yugyq/dsh-composer-quill/issues/14)：插件从不保存建议文本，所有「灰字写错了」的测量只能靠重放重建，两个人会在同一份抱怨上量出两条不同的提示词。宿主侧由 `captureSuggestion()` 统一出口（short / main / sentence 三条路径与 JSON 两条路径都接上），浏览器侧把开关放进请求体的 `capture` 字段。一条新单测钉住「关着时不写、开了才写、日志里没有草稿原文」，一次变异（把开关判断改成永真）打红。
+
 ### 0.33.15
 
 - `/composer-quill/usage`、`/composer-quill/models` 不再把所有失败都答成 500：请求体不是 JSON 仍是 400、超过 48 KB 仍是 413，只有真正的服务端失败才是 5xx，且 5xx 的响应体只留一句「see the composer-quill log for details」——provider 的请求片段、配额数字与上游 host 只进本地日志。

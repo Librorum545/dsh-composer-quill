@@ -130,6 +130,10 @@ const COVERED_DEBOUNCE_MS = 1200
   'settings.ignoreLimit.one': '1 次',
   'settings.ignoreLimit.two': '2 次',
   'settings.ignoreLimit.hint': '连续忽略若干次建议即暂停整段改写，\n改为句尾续写；采纳一次即恢复',
+  'settings.capture': '抓取建议尾巴',
+  'settings.capture.off': '关',
+  'settings.capture.on': '开',
+  'settings.capture.hint': '开启后每条建议会在本地日志里记一行：建议尾巴前 60 字、草稿长度与哈希，\n不记草稿原文。默认关',
   'settings.keys.accept': '采纳',
   'settings.keys.dismiss': '关闭',
   'settings.keys.manual': '手动',
@@ -216,6 +220,10 @@ const COVERED_DEBOUNCE_MS = 1200
   'settings.ignoreLimit.one': '1 ignore',
   'settings.ignoreLimit.two': '2 ignores',
   'settings.ignoreLimit.hint': 'Once that many suggestions are ignored in a row,\nwhole-draft rewrites pause and only tail completion remains; one acceptance restores them',
+  'settings.capture': 'Capture suggestion tails',
+  'settings.capture.off': 'Off',
+  'settings.capture.on': 'On',
+  'settings.capture.hint': 'When on, each suggestion writes one local log line: the first 60 characters\nof its tail plus the draft length and hash. The draft itself is never written. Off by default',
   'settings.keys.accept': 'Accept',
   'settings.keys.dismiss': 'Dismiss',
   'settings.keys.manual': 'Manual',
@@ -1439,6 +1447,9 @@ const COVERED_DEBOUNCE_MS = 1200
       // Whole-draft rewrites pause after this many ignored suggestions in a row.
       // 0 (off) | 1 (measured default) | 2.
       ignoreLimit: 1,
+      // Opt-in capture (#14): write the suggestion tail and a hash of the draft to the
+      // local log. Off by default; the draft itself is never written.
+      capture: false,
       // Accept, dismiss and manual chords. Defaults are the documented contract;
       // a custom value is accepted but warned about (see dock.js).
       keys: DEFAULT_KEYS,
@@ -1464,6 +1475,7 @@ const COVERED_DEBOUNCE_MS = 1200
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
         ignoreLimit: normalizeIgnoreLimit(source),
+        capture: source.capture === true,
         keys: normalizeKeys(source.keys),
       }
     }
@@ -3361,7 +3373,7 @@ const COVERED_DEBOUNCE_MS = 1200
             }, live.timeoutMs || CLIENT_TIMEOUT_MS)
           }
           bump()
-          streamRoute(ROUTE, { sessionId: live.sessionId, draft: draftNow, mode: 'compose', attachments: live.attachments ?? [], attachmentTotal: live.attachmentTotal ?? 0, beacons: beaconTally() }, active.signal, {
+          streamRoute(ROUTE, { sessionId: live.sessionId, draft: draftNow, mode: 'compose', attachments: live.attachments ?? [], attachmentTotal: live.attachmentTotal ?? 0, capture: live.capture === true, beacons: beaconTally() }, active.signal, {
             start: (data) => {
               bump()
               // Keep whatever is on screen: the first delta replaces it.
@@ -3437,7 +3449,7 @@ const COVERED_DEBOUNCE_MS = 1200
         }, live.timeoutMs || CLIENT_TIMEOUT_MS)
         active.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true })
         Promise.resolve()
-          .then(() => callRoute(ROUTE, { sessionId: live.sessionId, draft: draftNow, mode, attachments: live.attachments ?? [], attachmentTotal: live.attachmentTotal ?? 0, beacons: beaconTally() }, active.signal))
+          .then(() => callRoute(ROUTE, { sessionId: live.sessionId, draft: draftNow, mode, attachments: live.attachments ?? [], attachmentTotal: live.attachmentTotal ?? 0, capture: live.capture === true, beacons: beaconTally() }, active.signal))
           .then((body) => {
             if (active.signal.aborted) return
             markLive()
@@ -3912,7 +3924,7 @@ const COVERED_DEBOUNCE_MS = 1200
       // must reach the same request path a keystroke does.
       const attachmentTotal = typeof attachments?.total === 'function' ? attachments.total() : attached.length
       const attachmentKey = typeof attachments?.key === 'function' ? attachments.key(attached, attachmentTotal) : ''
-      latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
+      latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
       /**
@@ -4927,6 +4939,16 @@ const COVERED_DEBOUNCE_MS = 1200
             h('option', { value: 1 }, t('settings.ignoreLimit.one')),
             h('option', { value: 2 }, t('settings.ignoreLimit.two'))),
             t('settings.ignoreLimit.hint')),
+          row(t('settings.capture'), h('select', {
+            'data-composer-quill': 'settings-capture',
+            'aria-label': t('settings.capture'),
+            value: settings.capture === true ? 'on' : 'off',
+            onChange: (event) => config.set({ capture: event.target.value === 'on' }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'off' }, t('settings.capture.off')),
+            h('option', { value: 'on' }, t('settings.capture.on'))),
+            t('settings.capture.hint')),
           row(t('settings.language'), h('select', {
             'data-composer-quill': 'settings-language',
             'aria-label': t('settings.language'),

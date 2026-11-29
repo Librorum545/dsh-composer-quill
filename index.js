@@ -277,6 +277,42 @@ function isProbeSession(sessionId) {
   return typeof sessionId === 'string' && sessionId.startsWith(PROBE_SESSION_PREFIX)
 }
 
+/**
+ * Opt-in capture (#14): one line per suggestion, holding the tail the user would have
+ * seen and a hash of the draft — never the draft itself. Without real tails, every
+ * measurement of "the ghost wrote the wrong thing" is a replay of a reconstruction,
+ * which is how two people measured two different prompts for the same complaint.
+ */
+const CAPTURE_TAIL_CHARS = 60
+
+function draftFingerprint(draft) {
+  const value = String(draft ?? '')
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${value.length.toString(36)}.${hash.toString(36)}`
+}
+
+function captureSuggestion(enabled, { path, mode, draft, text, sessionId }) {
+  if (enabled !== true) return
+  const body = typeof text === 'string' ? text : ''
+  if (body.trim() === '') return
+  const draftText = String(draft ?? '')
+  const tail = body.toLowerCase().startsWith(draftText.toLowerCase()) ? body.slice(draftText.length) : body
+  const clean = tail.replace(/\s+/g, ' ').trim()
+  trace('capture', {
+    sessionId: clampSessionId(sessionId),
+    path,
+    mode,
+    draftChars: Array.from(draftText).length,
+    draftHash: draftFingerprint(draftText),
+    tailChars: Array.from(clean).length,
+    tail: Array.from(clean).slice(0, CAPTURE_TAIL_CHARS).join(''),
+  })
+}
+
 function trace(event, data) {
   try {
     const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...data })}\n`
@@ -2154,7 +2190,7 @@ function sseWriter(res) {
  * so the ghost starts growing in a few hundred milliseconds instead of after
  * the whole call. Frames: start, delta, retract, final, done, error.
  */
-async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0, route: override, receivedAt = Date.now(), attachments = [], attachmentTotal = 0 }, res, signal) {
+async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0, route: override, receivedAt = Date.now(), attachments = [], attachmentTotal = 0, capture = false }, res, signal) {
   // Validate before any header is flushed: afterwards the status is fixed at 200
   // and the browser can no longer tell "not live" from "model failed".
   {
@@ -2314,7 +2350,7 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
     }
     const workTimer = setTimeout(() => entry.controller.abort(cancelled()), REQUEST_TIMEOUT_MS)
     workTimer.unref?.()
-    entry.work = produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, session, send, locale, forced, route: override, receivedAt, signal: entry.controller.signal, progress, attachments: attached, attachmentTotal: attachmentCount })
+    entry.work = produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, session, send, locale, forced, route: override, receivedAt, signal: entry.controller.signal, progress, attachments: attached, attachmentTotal: attachmentCount, capture })
     // A producer can still reject if writing its own frame throws (a socket that closed
     // under it). Nobody may be waiting by then, and an unhandled rejection takes the
     // whole Host process down in Electron: settle and mark it handled here, while the
@@ -2419,7 +2455,7 @@ function leaveInFlight(key, entry) {
  * and how short a tail may be, so the JSON route makes the same call.
  */
 async function composeShortDraft(ctx, session, events, options) {
-  const { cleanDraft, plan, locale, forced, key, send, signal, route: override, progress = null, receivedAt, lead = [] } = options
+  const { cleanDraft, plan, locale, forced, key, send, signal, route: override, progress = null, receivedAt, lead = [], capture = false } = options
   // The trace needs to say which session it belongs to; the file is shared.
   const sessionId = session?.id ?? session?.sessionId ?? null
       const shortContext = transcriptOf(events, { ...plan.context, focus: cleanDraft }) || '[]'
@@ -2474,6 +2510,7 @@ async function composeShortDraft(ctx, session, events, options) {
         // A tail keeps the inline ghost; a rewrite replaces the whole draft.
         const mode = parsedShort.mode === 'append' ? 'append' : 'full'
         send('start', { mode })
+        captureSuggestion(capture, { sessionId, path: 'short', mode, draft: cleanDraft, text: parsedShort.text })
         send('final', { text: parsedShort.text, mode })
         remember(key, { kind: 'compose', text: parsedShort.text, mode, model: short.route })
         send('done', { mode })
@@ -2485,7 +2522,7 @@ async function composeShortDraft(ctx, session, events, options) {
       return true
 }
 
-async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, session, send, locale, forced, signal, receivedAt, route: override, progress = null, attachments = [], attachmentTotal = 0 }) {
+async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, session, send, locale, forced, signal, receivedAt, route: override, progress = null, attachments = [], attachmentTotal = 0, capture = false }) {
   try {
     // Two or three characters can only take a guess: the short-draft prompt gives one
     // or stays silent. Anything longer goes to the main compose, which can rewrite as
@@ -2503,7 +2540,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
     const plan = composePlan(cleanDraft)
     if (plan.short) {
       if (progress !== null) progress.path = 'short'
-      await composeShortDraft(ctx, session, events, { cleanDraft, plan, locale, forced, key, send, signal, route: override, progress, receivedAt, lead })
+      await composeShortDraft(ctx, session, events, { cleanDraft, plan, locale, forced, key, send, signal, route: override, progress, receivedAt, lead, capture })
       return
     }
     const context = transcriptOf(events, { ...plan.context, focus: cleanDraft }) || '[]'
@@ -2592,6 +2629,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       // The streamed mode and the parsed mode can disagree (the head was settled
       // before the marker arrived): tell the browser before the authoritative text.
       if (parsed.mode !== streamed) send('start', { mode: parsed.mode })
+      captureSuggestion(capture, { sessionId, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text })
       send('final', { text: parsed.text, mode: parsed.mode })
       remember(key, { kind: 'compose', text: parsed.text, mode: parsed.mode, model: first.route })
       send('done', { mode: parsed.mode })
@@ -2626,6 +2664,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       fallback: 'sentence',
       model: second.route,
     }, NEGATIVE_TTL_MS)
+    captureSuggestion(capture, { sessionId, path: 'sentence', mode: 'append', draft: cleanDraft, text: joinSentence(cleanDraft, sentence) })
     send('final', { text: joinSentence(cleanDraft, sentence), mode: 'append' })
     send('done', { fallback: 'sentence' })
   } catch (error) {
@@ -2644,7 +2683,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
  * finishes and tidies what the user is typing.
  * @returns a mode-appropriate result object.
  */
-async function predict(ctx, { sessionId, draft, mode, locale, forced, epoch = 0, route: override, attachments = [], attachmentTotal = 0 }, signal) {
+async function predict(ctx, { sessionId, draft, mode, locale, forced, epoch = 0, route: override, attachments = [], attachmentTotal = 0, capture = false }, signal) {
   signal.throwIfAborted()
   const agent = ctx.agents.get(sessionId)
   if (agent === null || agent === undefined) throw httpError('Session is not live in this Host', 409)
@@ -2701,7 +2740,7 @@ async function predict(ctx, { sessionId, draft, mode, locale, forced, epoch = 0,
   // instead of paying for a second call. Next-message keeps its own map — it has no
   // streaming transport, so there is nothing to share with.
   if (kind === 'compose') {
-    return await composePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, route: override, attachments: attached, attachmentTotal: attachmentCount }, signal)
+    return await composePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, route: override, attachments: attached, attachmentTotal: attachmentCount, capture }, signal)
   }
 
   // The browser retries, the safety net and typing jitter can all land on the
@@ -2711,7 +2750,7 @@ async function predict(ctx, { sessionId, draft, mode, locale, forced, epoch = 0,
   const workController = new AbortController()
   const workTimer = setTimeout(() => workController.abort(cancelled()), REQUEST_TIMEOUT_MS)
   workTimer.unref?.()
-  const work = computePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, route: override, signal: workController.signal, attachments: attached, attachmentTotal: attachmentCount })
+  const work = computePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, route: override, signal: workController.signal, attachments: attached, attachmentTotal: attachmentCount, capture })
     .finally(() => clearTimeout(workTimer))
   inflight.set(key, work)
   try {
@@ -2727,6 +2766,8 @@ async function predict(ctx, { sessionId, draft, mode, locale, forced, epoch = 0,
  * producer wrote. Leaving is symmetric: the last waiter stops the call.
  */
 async function composePrediction(ctx, options, signal) {
+  // `capture` rides along with the options the caller already threads through.
+  const { capture = false } = options
   const { key, session, cleanDraft } = options
   const sessionId = session?.id ?? session?.sessionId ?? null
   const shared = composeInFlight.get(key)
@@ -2776,7 +2817,7 @@ async function composePrediction(ctx, options, signal) {
  * same short context, same tail rules, and the same forced "no thinking" setting.
  */
 async function computeShortPrediction(ctx, session, events, options) {
-  const { kind, cleanDraft, plan, locale, forced, key, signal, route: override, lead = [] } = options
+  const { kind, cleanDraft, plan, locale, forced, key, signal, route: override, lead = [], capture = false } = options
     const context = transcriptOf(events, { ...plan.context, focus: cleanDraft }) || '[]'
     const shortPrompt = buildShortDraftPrompt({
       draft: cleanDraft,
@@ -2796,6 +2837,7 @@ async function computeShortPrediction(ctx, session, events, options) {
     })
     if (parsedShort !== null) {
       const mode = parsedShort.mode === 'append' ? 'append' : 'full'
+      captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'short', mode, draft: cleanDraft, text: parsedShort.text })
       const value = { kind, text: parsedShort.text, mode, model: short.route }
       remember(key, value)
       return value
@@ -2805,7 +2847,7 @@ async function computeShortPrediction(ctx, session, events, options) {
     return empty
 }
 
-async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, signal, route: override, attachments = [], attachmentTotal = 0 }) {
+async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDraft, key, locale, forced, signal, route: override, attachments = [], attachmentTotal = 0, capture = false }) {
   const attached = await attachmentContent(ctx, session?.id ?? session?.sessionId ?? null, attachments, attachmentTotal)
   const lead = attached.note === '' ? attached.blocks : [...attached.blocks, { type: 'text', text: attached.note }]
   if (kind === 'next') {
@@ -2894,7 +2936,7 @@ async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDr
   // Two or three characters: finish it or stay silent.
   const plan = composePlan(cleanDraft)
   if (plan.short) {
-    return computeShortPrediction(ctx, session, events, { kind, cleanDraft, plan, locale, forced, key, signal, route: override, lead })
+    return computeShortPrediction(ctx, session, events, { kind, cleanDraft, plan, locale, forced, key, signal, route: override, lead, capture })
   }
 
   const composeContext = transcriptOf(events, { ...plan.context, focus: cleanDraft }) || '[]'
@@ -2915,6 +2957,7 @@ async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDr
     minTail: plan.minTail,
   })
   if (parsed !== null) {
+    captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text })
     remember(key, { kind, text: parsed.text, mode: parsed.mode, model: route })
     return { kind, text: parsed.text, mode: parsed.mode, model: route }
   }
@@ -3126,10 +3169,10 @@ async function handlePredict(ctx, token, req, res) {
       && req.headers.accept.includes('text/event-stream')
     if (wantsStream) {
       trace('stream', { sessionId, draftChars: draft.length })
-      await withAbort(composeStream(ctx, { sessionId, draft, locale, forced, epoch, route, receivedAt, attachments, attachmentTotal }, res, controller.signal), controller.signal)
+      await withAbort(composeStream(ctx, { sessionId, draft, locale, forced, epoch, route, receivedAt, attachments, attachmentTotal, capture: body.capture === true }, res, controller.signal), controller.signal)
       return
     }
-    const result = await withAbort(predict(ctx, { sessionId, draft, mode, locale, forced, epoch, route, attachments, attachmentTotal }, controller.signal), controller.signal)
+    const result = await withAbort(predict(ctx, { sessionId, draft, mode, locale, forced, epoch, route, attachments, attachmentTotal, capture: body.capture === true }, controller.signal), controller.signal)
     const count = Array.isArray(result.candidates) ? result.candidates.length
       : typeof result.text === 'string' ? 1 : 0
     trace('result', { sessionId, kind: result.kind, count, reason: result.reason ?? null, fallback: result.fallback ?? null })

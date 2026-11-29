@@ -13,6 +13,9 @@
       // Whole-draft rewrites pause after this many ignored suggestions in a row.
       // 0 (off) | 1 (measured default) | 2.
       ignoreLimit: 1,
+      // Opt-in capture (#14): write the suggestion tail and a hash of the draft to the
+      // local log. Off by default; the draft itself is never written.
+      capture: false,
       // Accept, dismiss and manual chords. Defaults are the documented contract;
       // a custom value is accepted but warned about (see dock.js).
       keys: DEFAULT_KEYS,
@@ -38,6 +41,7 @@
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
         ignoreLimit: normalizeIgnoreLimit(source),
+        capture: source.capture === true,
         keys: normalizeKeys(source.keys),
       }
     }

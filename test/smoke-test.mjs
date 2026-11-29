@@ -1971,12 +1971,14 @@ check('the ignore limit changes when rewrites stop, including off', () => {
 
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 120, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 120, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.equal(normalizeConfig({ capture: true }).capture, true)
+  assert.equal(normalizeConfig({ capture: 'yes' }).capture, false)
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
   assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 9999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 2000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 2000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
@@ -4643,6 +4645,49 @@ group('host: stream telemetry')
       assert.equal(rows[0].model, 'deepseek-flash')
     })
   })
+
+  await checkAsync('a captured suggestion records its tail and never the draft', async () => {
+    await withTempState(async (dir) => {
+      const sessionId = 'probe-capture'
+      const signal = () => new AbortController().signal
+      const ask = (draft, reply, capture) => composeStream(
+        mkCtx(function* () {
+          yield { type: 'text-delta', text: reply }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }, sessionId),
+        { sessionId, draft, capture },
+        mkRes(),
+        signal(),
+      )
+
+      // Off unless it was asked for: the same call must leave no capture line behind.
+      await ask('好', '，你先跑安装器，我在这儿等你', false)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      assert.equal((await readTrace(dir, 'capture', 'composer-quill-probe.log')).length, 0)
+
+      // A different draft, or the cache answers the second call and nothing is captured.
+      await ask('好吧', '，你先跑安装器，我在这儿等你', true)
+      const rows = await readTrace(dir, 'capture', 'composer-quill-probe.log')
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].path, 'short')
+      assert.equal(rows[0].draftChars, 2)
+      assert.match(rows[0].draftHash, /^[0-9a-z]+\.[0-9a-z]+$/)
+      assert.equal(Array.from(rows[0].tail).length <= 60, true)
+      assert.equal(rows[0].tail.includes('安装器'), true)
+
+      // The point of the whole feature: the draft itself is never written down.
+      await ask('DRAFTMARKER-这一段不该出现在日志里', '，顺便说下是哪个接口超时。', true)
+      // readTrace returns as soon as it sees a row; wait for this one to land instead.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const later = await readTrace(dir, 'capture', 'composer-quill-probe.log')
+      assert.equal(later.length, 2)
+      assert.equal(later[1].path, 'main')
+      assert.equal(later[1].draftChars >= 10, true)
+      const log = readFileSync(join(dir, 'composer-quill-probe.log'), 'utf8')
+      assert.equal(log.includes('DRAFTMARKER'), false)
+      assert.equal(log.includes('这一段不该'), false)
+    })
+  })
 }
 
 group('host: attachments')
@@ -5121,6 +5166,7 @@ group('client: the glue between two pieces of text is language too')
     assert.equal(fill(api.zh['usage.line']), '3 次 · 8.6k 入 · 4.6k 出 · ¥0.048')
     assert.equal(fill(api.en['usage.line']), '3 calls · 8.6k in · 4.6k out · ¥0.048')
   })
+
 }
 
 const summary = [

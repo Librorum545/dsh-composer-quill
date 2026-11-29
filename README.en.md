@@ -79,6 +79,7 @@ For running from source, checking which build is live, and making edits take eff
 | Completion | on | Completes the draft and tidies it while you type |
 | Mode | automatic | In manual mode, requests only happen on the manual shortcut |
 | Ignore limit | 1 ignore | After that many ignored suggestions in a row, whole-draft rewrites pause and only tail completion remains; one acceptance restores them. Off / 1 / 2 |
+| Capture suggestion tails | Off | When on, each suggestion writes one local log line: the first 60 characters of its tail plus the draft length and hash. **The draft itself is never written**, nothing leaves the machine, and the log rotates at 2 MB |
 | Language | follow system | Once set, it is enforced; a draft in another language is rewritten wholesale |
 | Pause | 120 ms | How long typing stops before a request, 80–2000 |
 | Timeout | 20000 ms | Per-request ceiling, 3000–60000 |
@@ -118,9 +119,9 @@ Details in [Architecture](docs/ARCHITECTURE.md) and [Protocol](docs/PROTOCOL.md)
 
 ## Tests
 
-240 unit checks and 83 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
+241 unit checks and 83 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
 ```bash
-npm test                          # 240 offline unit checks (including client.js freshness)
+npm test                          # 241 offline unit checks (including client.js freshness)
 npm run test:ui                   # 83 browser scenarios (bundled simulator)
 npm test -- --filter=transcript   # run one behaviour
 npm test -- --list                # list every case

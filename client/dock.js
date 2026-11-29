@@ -68,7 +68,7 @@
       // must reach the same request path a keystroke does.
       const attachmentTotal = typeof attachments?.total === 'function' ? attachments.total() : attached.length
       const attachmentKey = typeof attachments?.key === 'function' ? attachments.key(attached, attachmentTotal) : ''
-      latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
+      latest.current = { sessionId, running, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
       /**
@@ -1083,6 +1083,16 @@
             h('option', { value: 1 }, t('settings.ignoreLimit.one')),
             h('option', { value: 2 }, t('settings.ignoreLimit.two'))),
             t('settings.ignoreLimit.hint')),
+          row(t('settings.capture'), h('select', {
+            'data-composer-quill': 'settings-capture',
+            'aria-label': t('settings.capture'),
+            value: settings.capture === true ? 'on' : 'off',
+            onChange: (event) => config.set({ capture: event.target.value === 'on' }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'off' }, t('settings.capture.off')),
+            h('option', { value: 'on' }, t('settings.capture.on'))),
+            t('settings.capture.hint')),
           row(t('settings.language'), h('select', {
             'data-composer-quill': 'settings-language',
             'aria-label': t('settings.language'),
