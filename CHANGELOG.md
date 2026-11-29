@@ -21,9 +21,15 @@
 - **停顿 / 超时仍是失焦才提交**：PR 的 `numberField` 是 `onChange` 就 clamp，删空输入框会直接跳回最小值（0.33.13 修过的同一件事）。现在沿用 PR 的布局与助手函数，但输入框换成 `NumberField`（保留草稿、`onBlur`/回车提交），单位文案走 `t('settings.unitMs')` 而不是硬编码 `'ms'`。
 - **抑制状态只有一个写入点**：删掉 `setSuppressRewrites`，`allowSuppress` 由 `ignoreLimit > 0` 推出；`config.js` 里的 `normalizeIgnoreLimit()` 仍读旧字段做迁移。
 
+#### 合并后按评审补的三处
+
+- **别处按下的关闭键不算「忽略」**：关闭键现在在哪都接住，但焦点不在本输入框时用户并没在看这条建议，把它记成「未采纳」会污染学习计数。`dismissAll({ silent })` 在这种情况下只收图层、不计分（S68）。
+- **输入框离开时补一次提交**：`NumberField` 只在失焦或回车提交，用键盘离开设置页不会触发 `blur`，刚敲的数字会丢。卸载时再 `commit({ final: true })` 一次，并且那次写不会 `setDraft`（组件已经没了）。
+- **clamp 抽成纯函数**：`boundedNumber()` 进 `client/prelude.js` 与 `client/scope.d.ts`，`NumberField` 只负责「提交时才 clamp」，两件事各有一条断言。
+
 #### 验证
 
-单测 **217 项**（新增「忽略次数为 2 时，第一次忽略不抑制」）；浏览器场景 **79/79**；`tsc` 0 错误；`check:client` 与 `check:version` 一致。变异反证三连：把 `ignoreLimit` 写死成 1 → 两条断言红；把 G5c 的 `!explicit` 去掉 →「手动请求可以覆盖已关闭，但不能覆盖宿主保护」红；把关闭键的前置判断改回 PR 版 → S58 红。
+单测 **219 项**（新增「忽略次数为 2 时，第一次忽略不抑制」「数字框半截输入不清空、提交时才收敛」「离开设置页仍提交敲进去的数字」）；浏览器场景 **80/80**；`tsc` 0 错误；`check:client` 与 `check:version` 一致。变异反证五连：把 `ignoreLimit` 写死成 1 → 两条断言红；把 G5c 的 `!explicit` 去掉 →「手动请求可以覆盖已关闭，但不能覆盖宿主保护」红；把关闭键的前置判断改回 PR 版 → S58 红；把 `dismissAll({ silent })` 固定成 `silent: false` → S68 红（`别处=2`）。
 
 ### 0.33.13
 按四路审查（宿主 14 条、浏览器 11 条、测试与文档 18 条、打包与 CI 11 条）分批修完的一轮：修的是「看着能用、实际在骗人」的那一类问题——恒真的护栏、静默丢数据的裁剪、跨会话串台、以及只在文档里存在的规则。

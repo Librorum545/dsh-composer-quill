@@ -1695,6 +1695,38 @@ def main() -> int:
             f"候选={s67_before[:16]!r} 结果={s67_draft!r} tab={s67}",
         )
 
+        # ---- S68 关闭键从别处按下时，不算「用户忽略了这条建议」
+        h("clearSuggestions()")
+        h("setComposeMode('ok')")
+        h("typeLive('')")
+        page.wait_for_timeout(2500)
+        s68_shown = proposal_of(h("snapshot()"))
+        s68_before = (h("suppress()") or {}).get("streak", 0)
+        # 焦点在本输入框里：Esc 就是一次真实的忽略，计数要涨。
+        h("pressFocused({key: 'Escape'})")
+        page.wait_for_timeout(250)
+        s68_own = (h("suppress()") or {}).get("streak", 0)
+        # 再造一条（换一句草稿，否则会被去重与「刚问过」挡住），
+        # 把焦点挪进另一个输入框，再按 Esc。
+        h("clearSuggestions()")
+        h("typeLive('再看看这份日志')")
+        page.wait_for_timeout(2500)
+        s68_again = proposal_of(h("snapshot()"))
+        h("secondComposer('别的输入框')")
+        h("pressFocused({key: 'Escape'})")
+        page.wait_for_timeout(250)
+        s68_foreign = (h("suppress()") or {}).get("streak", 0)
+        s68_layers = h("layerCount()")
+        record(
+            "S68 从别处按下关闭键，不算用户忽略了这条建议",
+            bool(s68_shown) and bool(s68_again)
+            and s68_own == s68_before + 1
+            and s68_foreign == s68_own
+            and s68_layers == 0,
+            f"本框 {s68_before}->{s68_own} 别处={s68_foreign} 图层={s68_layers}",
+        )
+        page.evaluate("() => { try { localStorage.clear() } catch {} }")
+
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
         page.evaluate(
             "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
@@ -1735,7 +1767,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 79
+EXPECTED_SCENARIOS = 80
 
 
 if __name__ == "__main__":

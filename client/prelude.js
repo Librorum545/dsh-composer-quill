@@ -319,6 +319,18 @@ const COVERED_DEBOUNCE_MS = 1200
       return phase === 'loading' || phase === 'streaming'
     }
 
+    /**
+     * What a number input commits. `type="number"` reports "" for every intermediate
+     * state (empty, "-", "1e"), so an empty or unparsable draft keeps the value it had;
+     * anything else is rounded and clamped to the field's own bounds.
+     */
+    function boundedNumber(draft, fallback, min, max) {
+      const text = String(draft ?? '').trim()
+      const number = Number(text)
+      if (text === '' || !Number.isFinite(number)) return fallback
+      return Math.min(max, Math.max(min, Math.round(number)))
+    }
+
     /** How many layers the document holds, and for whom: two is never correct. */
     function layerStats() {
       if (typeof document?.querySelectorAll !== 'function') return { layers: null, sessions: [] }

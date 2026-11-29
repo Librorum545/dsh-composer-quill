@@ -474,7 +474,9 @@
             event.preventDefault()
             event.stopPropagation()
             if (visible && latest.current.draft.trim() !== '') sendDock({ type: 'dismissed', draft: latest.current.draft })
-            dismissAll()
+            // With the focus outside this dock the user was not looking here; closing
+            // the ghost is housekeeping, not a verdict on the suggestion.
+            dismissAll({ silent: !inOwnEditor(document.activeElement) })
           }
           return
         }

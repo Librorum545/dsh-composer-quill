@@ -106,8 +106,14 @@
         const shown = learnedShown.current
         if (shown !== null && shown.consumed !== true) {
           shown.consumed = true
-          recordOutcome(shown.features, false)
-          ghost.noteIgnored()
+          // `silent` is for a dismissal we took while the user was looking somewhere
+          // else (the dismiss chord works from any focus): their intent was not about
+          // this suggestion, so it must not become a "not accepted" in the learning
+          // counters. It still counts as consumed — a later dismissal must not score it.
+          if (options?.silent !== true) {
+            recordOutcome(shown.features, false)
+            ghost.noteIgnored()
+          }
         }
         stopTimer()
         ghost.cancel(options?.anySession === true ? undefined : (sessionId ?? undefined))
@@ -551,16 +557,18 @@
     function NumberField({ name, label, value, min, max, step, onCommit, style }) {
       const [draft, setDraft] = React.useState(String(value))
       React.useEffect(() => { setDraft(String(value)) }, [value])
-      const commit = () => {
-        const number = Number(draft)
-        if (draft.trim() === '' || !Number.isFinite(number)) {
-          setDraft(String(value))
-          return
-        }
-        const bounded = Math.min(max, Math.max(min, Math.round(number)))
-        setDraft(String(bounded))
-        if (bounded !== value) onCommit(bounded)
+      // Leaving the page with the keyboard never fires blur, so an unmount commits the
+      // draft itself; the final write cannot touch a dead component because it never
+      // calls setDraft.
+      const latest = React.useRef({ draft, value, min, max, onCommit })
+      latest.current = { draft, value, min, max, onCommit }
+      const commit = (options) => {
+        const current = latest.current
+        const bounded = boundedNumber(current.draft, current.value, current.min, current.max)
+        if (options?.final !== true) setDraft(String(bounded))
+        if (bounded !== current.value) current.onCommit(bounded)
       }
+      React.useEffect(() => () => { commit({ final: true }) }, [])
       return h('input', {
         'data-composer-quill': name,
         'aria-label': label,

@@ -343,6 +343,18 @@ const COVERED_DEBOUNCE_MS = 1200
       return phase === 'loading' || phase === 'streaming'
     }
 
+    /**
+     * What a number input commits. `type="number"` reports "" for every intermediate
+     * state (empty, "-", "1e"), so an empty or unparsable draft keeps the value it had;
+     * anything else is rounded and clamped to the field's own bounds.
+     */
+    function boundedNumber(draft, fallback, min, max) {
+      const text = String(draft ?? '').trim()
+      const number = Number(text)
+      if (text === '' || !Number.isFinite(number)) return fallback
+      return Math.min(max, Math.max(min, Math.round(number)))
+    }
+
     /** How many layers the document holds, and for whom: two is never correct. */
     function layerStats() {
       if (typeof document?.querySelectorAll !== 'function') return { layers: null, sessions: [] }
@@ -3190,7 +3202,9 @@ const COVERED_DEBOUNCE_MS = 1200
             event.preventDefault()
             event.stopPropagation()
             if (visible && latest.current.draft.trim() !== '') sendDock({ type: 'dismissed', draft: latest.current.draft })
-            dismissAll()
+            // With the focus outside this dock the user was not looking here; closing
+            // the ghost is housekeeping, not a verdict on the suggestion.
+            dismissAll({ silent: !inOwnEditor(document.activeElement) })
           }
           return
         }
@@ -3891,8 +3905,14 @@ const COVERED_DEBOUNCE_MS = 1200
         const shown = learnedShown.current
         if (shown !== null && shown.consumed !== true) {
           shown.consumed = true
-          recordOutcome(shown.features, false)
-          ghost.noteIgnored()
+          // `silent` is for a dismissal we took while the user was looking somewhere
+          // else (the dismiss chord works from any focus): their intent was not about
+          // this suggestion, so it must not become a "not accepted" in the learning
+          // counters. It still counts as consumed — a later dismissal must not score it.
+          if (options?.silent !== true) {
+            recordOutcome(shown.features, false)
+            ghost.noteIgnored()
+          }
         }
         stopTimer()
         ghost.cancel(options?.anySession === true ? undefined : (sessionId ?? undefined))
@@ -4336,16 +4356,18 @@ const COVERED_DEBOUNCE_MS = 1200
     function NumberField({ name, label, value, min, max, step, onCommit, style }) {
       const [draft, setDraft] = React.useState(String(value))
       React.useEffect(() => { setDraft(String(value)) }, [value])
-      const commit = () => {
-        const number = Number(draft)
-        if (draft.trim() === '' || !Number.isFinite(number)) {
-          setDraft(String(value))
-          return
-        }
-        const bounded = Math.min(max, Math.max(min, Math.round(number)))
-        setDraft(String(bounded))
-        if (bounded !== value) onCommit(bounded)
+      // Leaving the page with the keyboard never fires blur, so an unmount commits the
+      // draft itself; the final write cannot touch a dead component because it never
+      // calls setDraft.
+      const latest = React.useRef({ draft, value, min, max, onCommit })
+      latest.current = { draft, value, min, max, onCommit }
+      const commit = (options) => {
+        const current = latest.current
+        const bounded = boundedNumber(current.draft, current.value, current.min, current.max)
+        if (options?.final !== true) setDraft(String(bounded))
+        if (bounded !== current.value) current.onCommit(bounded)
       }
+      React.useEffect(() => () => { commit({ final: true }) }, [])
       return h('input', {
         'data-composer-quill': name,
         'aria-label': label,
@@ -5000,6 +5022,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, boundedNumber, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })

@@ -2170,7 +2170,42 @@ check('the pacing fields do not clamp while the user types', () => {
   const field = source.slice(fieldAt, fieldAt + 1200)
   assert.equal(field.includes('onBlur: commit'), true, 'NumberField must commit on blur')
   assert.equal(field.includes('onChange: (event) => setDraft'), true, 'NumberField must keep a draft')
-  assert.equal(field.includes('Math.min(max, Math.max(min'), true, 'NumberField must clamp only when committing')
+  // The clamp moved into the shared helper (so it can be tested without a DOM); the
+  // field must still own the "only when committing" part.
+  assert.equal(field.includes('boundedNumber('), true, 'NumberField must clamp through boundedNumber')
+  const prelude = readFileSync(new URL('../client/prelude.js', import.meta.url), 'utf8')
+  const boundedAt = prelude.indexOf('function boundedNumber')
+  assert.equal(boundedAt > 0, true, 'missing boundedNumber')
+  const bounded = prelude.slice(boundedAt, boundedAt + 400)
+  assert.equal(bounded.includes('Math.min(max, Math.max(min, Math.round(number)))'), true,
+    'boundedNumber must round and clamp')
+})
+
+check('a number field keeps its value when only half typed, and commits what it shows', () => {
+  const { boundedNumber } = moduleExports.__test
+  // `type="number"` reports "" for every intermediate state; those keep the old value.
+  assert.equal(boundedNumber('', 120, 80, 2000), 120, 'an empty field keeps the value it had')
+  assert.equal(boundedNumber('   ', 120, 80, 2000), 120, 'whitespace is empty too')
+  assert.equal(boundedNumber('-', 120, 80, 2000), 120, 'a lone minus is not a number')
+  assert.equal(boundedNumber('1e', 120, 80, 2000), 120, 'an exponent without digits is not a number')
+  // Anything else is rounded into the field's own bounds.
+  assert.equal(boundedNumber('80', 120, 80, 2000), 80, 'a value in range survives')
+  assert.equal(boundedNumber('1', 120, 80, 2000), 80, 'below the minimum clamps up')
+  assert.equal(boundedNumber('99999', 120, 80, 2000), 2000, 'above the maximum clamps down')
+  assert.equal(boundedNumber('120.6', 120, 80, 2000), 121, 'a fraction is rounded')
+})
+
+check('leaving the settings page still commits the number that was typed', () => {
+  const source = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+  const fieldAt = source.indexOf('function NumberField')
+  assert.equal(fieldAt > 0, true, 'missing NumberField')
+  const field = source.slice(fieldAt, fieldAt + 1600)
+  // Keyboard navigation away never fires blur, so the unmount has to commit.
+  assert.equal(field.includes('React.useEffect(() => () => { commit({ final: true }) }, [])'), true,
+    'NumberField must commit on unmount')
+  // …and the final write must not call setDraft on a dead component.
+  assert.equal(field.includes('if (options?.final !== true) setDraft'), true,
+    'the unmount commit must skip setDraft')
 })
 
 /** The prompt that reaches the model must not carry a raw credential. */

@@ -37,6 +37,8 @@ declare function ownsCompose(state: any, sessionId: string | null): boolean
 declare function composeVisible(input: any): boolean
 declare function nextAskForAttachments(input: any): boolean
 declare function closeOnEscape(input: any): boolean
+/** What a number input commits: the draft as typed, bounded to the field's range. */
+declare function boundedNumber(draft: string, fallback: number, min: number, max: number): number
 declare function composerForDock(sessionId: string | null): Element | null
 
 declare function beaconTally(): { sent: number; failed: number }
