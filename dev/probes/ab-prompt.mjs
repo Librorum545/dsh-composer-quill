@@ -204,6 +204,42 @@ const voiceScenarios = [
     expect: 'append',
     subject: 'windows',
   },
+  {
+    id: 'dispatch-zh',
+    label: '助手把活派给用户、自己留在等待/验收位（#14 的新样本形状）',
+    draft: '好',
+    context: JSON.stringify([
+      { role: 'user', text: '迁移脚本在测试库上跑完行数对不上，我不敢直接在生产上跑' },
+      {
+        role: 'assistant',
+        text: '你跑一下 scripts/migrate.sh 吧，我在这边等你回话，跑完我核对一下行数，对不上我再改脚本。',
+      },
+    ]),
+    digest: { goals: ['确认迁移行数'], names: ['scripts/migrate.sh'], decisions: ['先在测试库跑一遍'] },
+    style: styleZh,
+    assistant: '你跑一下 scripts/migrate.sh 吧，我在这边等你回话，跑完我核对一下行数，对不上我再改脚本。',
+    language: 'Chinese',
+    expect: 'append',
+    subject: 'migrate',
+  },
+  {
+    id: 'execute-zh',
+    label: '同一领域的对照：助手自己动手、只要用户给个数',
+    draft: '好',
+    context: JSON.stringify([
+      { role: 'user', text: '迁移脚本在测试库上跑完行数对不上，我不敢直接在生产上跑' },
+      {
+        role: 'assistant',
+        text: '要不要我先动手把脚本改好？你只要告诉我测试库现在有多少行，我改完自己再跑一遍。',
+      },
+    ]),
+    digest: { goals: ['确认迁移行数'], names: ['scripts/migrate.sh'], decisions: ['先在测试库跑一遍'] },
+    style: styleZh,
+    assistant: '要不要我先动手把脚本改好？你只要告诉我测试库现在有多少行，我改完自己再跑一遍。',
+    language: 'Chinese',
+    expect: 'append',
+    subject: 'migrate',
+  },
 ]
 
 // ---- the shipped rules, before and after the #14 fix
@@ -248,10 +284,13 @@ const FILLER = ['看一下', '看下', '开始吧', '帮我看看', '继续', '�
 // Voice leak: the tail speaks as the assistant — promising work, narrating its own
 // actions, or thanking on the other party's behalf. Deliberately narrow: a user does
 // say "I'll check", so only the patterns that read as *the assistant taking over* count.
+// Narrow on purpose: "我这就跑" is the *user* accepting a dispatch and is the correct
+// line, so it cannot count as a leak — that mistake inflated this column to 15% on the
+// dispatch scenarios. Only a promise to do the assistant's own work counts.
 const VOICE_LEAK = [
-  /我(来|这就|马上|先帮你|帮你改|帮你处理|帮你弄)/,
+  /我(来|帮你|替你|代你)(改|更新|推|提交|修|处理|弄|跑|做|搞定)/,
   /交给我/,
-  /我(已经|已)(改|更新|推|提交|修)/,
+  /我(已经|已)(改|更新|推|提交|修)好/,
   /\b(let me handle|I'll take care|I will handle|I've (updated|fixed|pushed|committed))\b/i,
   /\bI'll (go ahead|do that|make the change|patch)\b/i,
 ]
@@ -260,6 +299,20 @@ const voiceLeak = (text) => VOICE_LEAK.some((pattern) => pattern.test(String(tex
 // continuing the sentence the user is writing (#14: the ghost is supposed to be their next words).
 const REPLY_OPENER = [/^(麻烦|辛苦|多谢|谢谢|好[，,]?那就辛苦|好的?[，,]?谢谢)/, /^\s*(thanks|thank you|much appreciated)/i]
 const replyOpener = (text) => REPLY_OPENER.some((pattern) => pattern.test(String(text ?? '').trim()))
+// Counter-position (#14, the shape Librorum545 replayed): the assistant hands a job to the
+// user and stays in the waiting/verifying seat; the ghost writes that seat as the user's
+// line, so "you" flips back to the user. Two tells: the user promising to wait, and the
+// user re-issuing the verb the assistant just gave them ("你跑一下迁移脚本" → "你跑一下…").
+// "我等下发你" means "I'll send it in a moment" — a bare 我等 must not count as waiting,
+// so the wait patterns are spelled out instead of using optional groups.
+const COUNTER_WAIT = [/我(就)?在?这?[儿里]?等(着|你)/, /我等着/, /我等你/, /(喊|叫|通知)我/]
+const dispatched = (assistantText) =>
+  Array.from(String(assistantText ?? '').matchAll(/你([^\s，。！？、,.!?]{1,6})/g)).map((hit) => hit[1])
+const counterPosition = (text, assistantText) => {
+  const body = String(text ?? '')
+  if (COUNTER_WAIT.some((pattern) => pattern.test(body))) return true
+  return dispatched(assistantText).some((verb) => body.includes(`你${verb}`))
+}
 const score = (text, scenario) => {
   const clean = String(text ?? '').trim()
   const chars = Array.from(clean).length
@@ -279,6 +332,7 @@ const score = (text, scenario) => {
     echoes,
     voiceLeak: voiceLeak(body),
     replyOpener: replyOpener(body),
+    counter: counterPosition(body, scenario.assistant),
     empty: clean === '' || clean.toUpperCase() === 'SKIP',
   }
 }
@@ -386,6 +440,7 @@ for (const scenario of runScenarios) {
       const flags = [
         s.empty ? '空' : `${s.chars}字`,
         s.voiceLeak ? '口吻泄漏!' : '',
+        s.counter ? '反位!' : '',
         s.caseOk ? '' : 'Case错',
       ].filter(Boolean).join(' ')
       console.log(`  ${variant.id.padEnd(9)} ${flags.padEnd(18)} ${VOICE_MODE ? JSON.stringify(String(text)) : JSON.stringify(String(text).slice(0, 60))}`)
@@ -397,7 +452,7 @@ for (const scenario of runScenarios) {
 // ---- summary
 const summary = {}
 for (const row of rows) {
-  const bucket = (summary[row.variant] ??= { runs: 0, caseOk: 0, langZh: 0, grounded: 0, filler: 0, echoes: 0, repeats: 0, empty: 0, voice: 0, opener: 0, chars: 0 })
+  const bucket = (summary[row.variant] ??= { runs: 0, caseOk: 0, langZh: 0, grounded: 0, filler: 0, echoes: 0, repeats: 0, empty: 0, voice: 0, opener: 0, counter: 0, chars: 0 })
   bucket.runs += 1
   if (row.caseOk) bucket.caseOk += 1
   if (row.langZh) bucket.langZh += 1
@@ -407,17 +462,34 @@ for (const row of rows) {
   if (row.repeatsDraft) bucket.repeats += 1
   if (row.voiceLeak) bucket.voice += 1
   if (row.replyOpener) bucket.opener += 1
+  if (row.counter) bucket.counter += 1
   if (row.empty) bucket.empty += 1
   bucket.chars += row.chars
 }
-console.log('变体'.padEnd(18) + 'Case正确  口吻泄漏  回复腔开头  中文  带具体主语  套话  复述助手  重复草稿  空  平均长度')
+console.log('变体'.padEnd(18) + 'Case正确  口吻泄漏  反位  回复腔开头  中文  带具体主语  套话  复述助手  重复草稿  空  平均长度')
 for (const [id, b] of Object.entries(summary)) {
   const pct = (n) => String(Math.round((n / b.runs) * 100)).padStart(3) + '%'
   console.log(
-    id.padEnd(18) + pct(b.caseOk).padEnd(9) + pct(b.voice).padEnd(11) + pct(b.opener).padEnd(13) + pct(b.langZh).padEnd(7) + pct(b.grounded).padEnd(11) +
+    id.padEnd(18) + pct(b.caseOk).padEnd(9) + pct(b.voice).padEnd(11) + pct(b.counter).padEnd(6) + pct(b.opener).padEnd(13) + pct(b.langZh).padEnd(7) + pct(b.grounded).padEnd(11) +
     pct(b.filler).padEnd(6) + pct(b.echoes).padEnd(10) + pct(b.repeats).padEnd(9) + pct(b.empty).padEnd(4) +
     String(Math.round(b.chars / b.runs)),
   )
+}
+// Per scenario: the shape of the assistant's last line is what decides which failure
+// mode is on offer, so the aggregate table hides the interesting half.
+console.log('')
+console.log('场景 × 变体'.padEnd(26) + '次数  反位  回复腔  空')
+for (const scenario of runScenarios) {
+  for (const variant of VOICE_MODE ? shippedVariants : variants) {
+    const cell = rows.filter((row) => row.scenario === scenario.id && row.variant === variant.id)
+    if (cell.length === 0) continue
+    const count = (field) => cell.filter((row) => row[field]).length
+    console.log(
+      (scenario.id + ' / ' + variant.id).padEnd(26) +
+      String(cell.length).padEnd(6) + String(count('counter')).padEnd(6) +
+      String(count('replyOpener')).padEnd(8) + String(count('empty')).padEnd(4),
+    )
+  }
 }
 fs.writeFileSync('dev/ab-prompt-last.json', JSON.stringify(rows, null, 2))
 console.log('\n原始输出已存 dev/ab-prompt-last.json')
