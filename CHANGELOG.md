@@ -9,7 +9,7 @@
 - `/composer-quill/usage`、`/composer-quill/models` 不再把所有失败都答成 500：请求体不是 JSON 仍是 400、超过 48 KB 仍是 413，只有真正的服务端失败才是 5xx，且 5xx 的响应体只留一句「see the composer-quill log for details」——provider 的请求片段、配额数字与上游 host 只进本地日志。
 - 同一请求的等待者不再收到生产者那边的内部错误文本：写入失败、socket 断开这类错误现在只写给日志，浏览器拿到的仍是 `prediction failed` / `cancelled`。顺带把生产者的 promise 标记为已处理，否则一次写入异常就是一个未处理拒绝，在 Electron 里会带走整个进程。
 - 新增三条单测（坏 JSON 与超限各自的状态码、5xx 不复述 provider 文本、provider 弄坏模型列表时不把它的原话发给浏览器）与一条（等待者只被告知失败）；四条变异各自打红。
-- 提示词补上「谁在说话」：`COMPOSE_RULES` 明确「你是用户，转录里的助手是对方，不要替它说话」，`Latest assistant reply` 与短草稿提示都标了「这是对方说的，不是你要写的」；「没话可说」升级成「只加对话里还没有的信息——只剩收尾、寒暄或复述就什么都不输出」（[#14](https://github.com/yugyq/dsh-composer-quill/issues/14) 的「立刻」三条）。三条新检查把它们钉住，四处变异各自打红。质量效果尚未实测——`dev/probes/ab-prompt.mjs` 现在的五个场景里没有助手口吻的样本，要量 VoiceLeak 得先补场景。
+- 提示词补上「谁在说话」：`COMPOSE_RULES` 明确「你是用户，转录里的助手是对方，不要替它说话」，`Latest assistant reply` 与短草稿提示都标了「这是对方说的，不是你要写的」；「没话可说」升级成「只加对话里还没有的信息——只剩收尾、寒暄或复述就什么都不输出」（[#14](https://github.com/yugyq/dsh-composer-quill/issues/14) 的「立刻」三条）。三条新检查把它们钉住，四处变异各自打红。效果实测（`dev/probes/ab-prompt.mjs --voice --voice-only`，2026-11-29，deepseek-flash，每格 15 次）：两个新增的「助手刚说我来办」场景里，新旧规则的**助手口吻泄漏都是 0/15**——这两个诱饵没能复现串台，所以「新规则能减少口吻泄漏」**未被证明**；能测到的差别是**回复腔**：旧规则 12/15 与 13/15 的尾巴以「麻烦你了 / thanks」开头（在回答助手），新规则 1/15 与 0/15（继续用户自己那句话）。旧五个场景（每格 6 次）里中文比例 43%→57%、「带具体主语」50%→33%、复述助手 21%→24%、其中一次把 `REWRITE` 少写一个 W 标成 `RERITE：`——两次采样方向相反，都在噪声内。要把「口吻泄漏」变成可复现的回归，得先有一条真复现的样本；探针已把这两个场景与 VoiceLeak/回复腔两个指标固化下来。
 
 ### 0.33.14
 合并 [#13](https://github.com/yugyq/dsh-composer-quill/pull/13)（Librorum545）：设置面板重排、三个快捷键可录制、忽略次数可选 0/1/2，以及手动快捷键的两个真 bug。
