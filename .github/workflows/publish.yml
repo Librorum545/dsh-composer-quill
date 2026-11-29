@@ -30,9 +30,11 @@ jobs:
           node-version: '22'
 
       # Trusted publishing needs npm >= 11.5.1; the version bundled with Node is older.
+      # Pinned on purpose: `latest` is code the release job runs with a publishing
+      # token in scope, so an npm compromise would reach every release.
       - name: Use an npm that supports trusted publishing
         run: |
-          npm install -g npm@latest
+          npm install -g npm@11.5.3
           npm --version
 
       # A tag that disagrees with package.json would publish the wrong version. A manual

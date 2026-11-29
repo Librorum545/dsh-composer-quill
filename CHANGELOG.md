@@ -4,6 +4,54 @@
 
 ## 0.33.x
 
+### 0.33.13
+按四路审查（宿主 14 条、浏览器 11 条、测试与文档 18 条、打包与 CI 11 条）分批修完的一轮：修的是「看着能用、实际在骗人」的那一类问题——恒真的护栏、静默丢数据的裁剪、跨会话串台、以及只在文档里存在的规则。
+
+#### 数据不会再被发错地方
+
+- **3 秒安全网读的是焦点输入框**：`domDraft()` 通过 `editorEl()` 取「焦点所在」的输入框，分屏时 B 面板里没发出去的草稿会被当成本会话草稿外发、还能落进缓存。改成先 `composerForDock(live.sessionId)` 取本 dock 的输入框，取不到就不发（`client/hooks.js`）。
+- **工具条的「当前文本」同理**：`liveText`、`input` 监听与撤销判断都改用本 dock 的输入框（`client/dock.js`）。
+- **浏览器缓存键补上模型/语言/思考强度**：宿主侧的键一直是对的，浏览器侧的 `suggestionKey` 只有「会话+草稿+epoch」，换模型后 24 小时内仍会重放旧模型的答案。现在键里带 `configScope()`，条目里也存一份，读取时比对（`client/config.js`）。
+- **`served` 缓存按会话**：换个会话，同一份草稿不再命中上一个会话缓存下来的建议（`client/dock.js`、`client/store.js`）。
+- **存储键里不再有明文草稿**：改成 `FNV-1a` 指纹 + 长度；epoch 表加上限 40，超出按最旧裁剪（`client/config.js`）。
+- **重置用量真的会清空**：`resetUsage()` 之后的 `flushUsage` 会把盘上的旧账合并回来，接口却回 `{"ok":true}`。`flushUsage({force:true})` 旁路合并回滚，`ok` 如实反映是否落盘（`index.js`）。
+
+#### 护栏不再是恒真的
+
+- **token 用例**：原来是 `assert.equal(x === undefined || typeof x === 'string', true)`，`undefined` 也过，改名 `TOKEN_KEY` 或去掉 `??=` 都不会失败。现在是「必须是字符串、长度 ≥ 32、重新 apply 后不变」。
+- **超时路径**：`client/hooks.js` 的 idle 超时、JSON `deadline`、宿主 504 此前零覆盖。假宿主新增 `composeMode = 'stall'`（只发一帧 `start` 就停住、并统计 `abort` 与 `stream.cancel`），新场景 S66 断言错误行出现 `timed out` 且真的中断了请求。
+- **场景套件在 GBK 控制台不再崩**：`verify_daily.py` 打印含 `¥` 的证据会 `UnicodeEncodeError`，只跑 45 条就退出；`verify_with_retry.py` 的 `capture_output` 必然走管道分支，中文 Windows 每次都判红并污染 flake 账本。两处都强制 UTF-8。
+- **`1 + 1` 恒真换成真实存活证明**：S64 的 `alive` 原来是 `page.evaluate("1 + 1") == 2`，页面卡死也过；现在打字后读回文本，靠「内容变长且包含新字」判断。
+- **取消断言补下界**：S25 原来只有 `≤ 5`，从不取消的实现也能过，现在要求 `≥ 1`。
+- **`check:version` 进 CI**：`scripts` 新增 `check:version`，`unit` job 在跑测试前先执行；此前把 `BUILD` 改成别的版本再打 tag，CI 全绿照样发布。
+
+#### 建议不会再是半句话或错时机
+
+- **max-tokens 截断**：有文本的截断原先被当成完整答案画出去（半句进输入框），只有空回复才重试。现在带文本的截断会翻倍预算重问一次（上限 `MAX_BUDGET_TOKENS`），仍不行才用新的。
+- **下一句只落空输入框**：`nextVisible` 只看「渲染时的 draft 是否为空」，Tab 到达时输入框可能已有新字 → `X看一下`。现在 `nextVisible` 与 accept 都用输入框实际文本复核。
+- **按键与清扫有归属**：Esc 从任何地方都接住（只关本 dock 的图层），Tab/Enter/方向键只在本 dock 的输入框里生效；`dismissAll` 默认按会话清扫，只有切会话时才 `anySession`。
+- **被接管的图层会还原现场**：删除图层前恢复 `min-height` 与 placeholder，`mount()` 记的是首次值，不再把撑高后的值当原值；placeholder 在本 composer 里找，不取文档第一个。
+- **`composerForDock` 的 sessionId 做 CSS 转义**：不再直接把 id 拼进选择器。
+
+#### 发布与包
+
+- **发布 job 收窄权限**：`test.yml` 顶层加 `permissions: contents: read`（被 `publish.yml` 调用时会继承 `id-token: write`）；`npm@latest` 固定为 `npm@11.5.3`；`pip install playwright` 改为 `dev/requirements.txt` 固定版本。
+- **换行统一**：7 个文件是 `i/lf w/crlf`，本地打包因此比线上大一截，已全部归一为 LF。
+- **包内容**：`files` 排除 `client/wrapper.js`（`npm pack --dry-run` 38 → 37 文件）；补 `peerDependencies`（三个 DSH 内部包，全部 optional）。
+- **死链**：`docs/DETAIL.md` 不再链 `plans/`、`releases/`（tarball 里没有这两个目录）。
+- **数字与表述对齐**：README/README.en 与 DEVELOPMENT 的单测数、场景数、S 编号、`test:ui` 注释；`SECURITY.md` 补上 `/usage` 也是只认令牌；隐私段落从「九类」改为「十三类」——因为遮蔽规则真的从 9 条扩到 13 条。
+
+#### 密钥遮蔽补到 13 条
+
+新增：带密码的连接串（`postgres://user:pass@host/db`）、`password=` / `secret=` / `token=` 式赋值（含 `DB_PASSWORD` 这种带前缀的名字）、`Authorization:` / `Cookie:` / `X-Api-Key:` 头、长 base64 块（必须同时含大小写与数字，避免把正文和标识符也替掉）。
+
+#### 验证
+
+- 单测 **209 passed**（新增 8 条：重置真的落盘、缓存按配置失效、缓存键不含草稿、epoch 有上限、缓存按会话、数字框不在输入时 clamp、连接串与头被遮蔽、截断重问）。
+- 场景 **79/79**（新增 S65 跨面板草稿不外发、S66 超时路径、S67 下一句只落空框）。
+- `tsc` 0 错误、`check:client` 一致、`check:version` 一致、`npm pack --dry-run` 37 文件。
+- 六处变异各自打红：安全网改回 `domDraft()` → S65 红；超时 `abort` 注释掉 → S66 红；`nextVisible` 去掉实际文本判断 → S67 红；`IGNORE_STREAK_LIMIT` 回 2 → 单测红；截断重问改 `if (false && …)` → 单测红；`servedKey = key` → 会话检查红。
+
 ### 0.33.12
 把三处「截错了一端」的裁剪改回来，并让每条日志说得出自己属于哪个会话。
 

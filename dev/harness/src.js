@@ -60,6 +60,32 @@ window.fetch = async (url, init) => {
       composeFailures += 1
       return { ok: false, status: 500, json: async () => ({ error: { message: 'model call failed' } }) }
     }
+    if (composeMode === 'stall') {
+      // The shape of a call that never answers: one frame, then silence. Only the
+      // client's own idle timer can end it, which is what S66 measures.
+      let counted = false
+      const bumpAbort = () => {
+        if (counted) return
+        counted = true
+        window.__harnessAborts += 1
+      }
+      if (init && init.signal) {
+        if (init.signal.aborted) bumpAbort()
+        else init.signal.addEventListener('abort', bumpAbort, { once: true })
+      }
+      const encoder = new TextEncoder()
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/event-stream; charset=utf-8' },
+        body: new ReadableStream({
+          cancel: bumpAbort,
+          start(controller) {
+            controller.enqueue(encoder.encode('event: start\ndata: {"mode":"append"}\n\n'))
+          },
+        }),
+      }
+    }
     const draft = String(body.draft)
     const typo = draft.includes('曰')
     const unchanged = composeMode === 'unchanged'

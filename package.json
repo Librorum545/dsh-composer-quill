@@ -1,6 +1,6 @@
 {
   "name": "dsh-composer-quill",
-  "version": "0.33.12",
+  "version": "0.33.13",
   "type": "module",
   "description": "在 DSH 的输入框里提前把话写好：回合结束后给出下一句，打字时补完后半句，顺手修掉错字和标点。",
   "license": "MIT",
@@ -39,7 +39,8 @@
     "SECURITY.md",
     "CHANGELOG.md",
     "assets",
-    "screenshots.json"
+    "screenshots.json",
+    "!client/wrapper.js"
   ],
   "dsh": {
     "bundle": {
@@ -81,11 +82,28 @@
     "test:ui:retry": "python dev/verify/verify_with_retry.py --attempts 2 --threshold 3",
     "build:client": "node dev/tools/build-client.mjs",
     "check:client": "node dev/tools/build-client.mjs --check",
+    "check:version": "node dev/tools/check-version.mjs",
     "harness:build": "node dev/harness/build.mjs",
     "harness:install": "npm ci --prefix dev/harness --no-audit --no-fund",
     "check:types": "tsc -p tsconfig.json"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "@deepseek/dsh-llm": "*",
+    "@deepseek/dsh-conversation": "*",
+    "@deepseek/dsh-slots": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek/dsh-conversation": {
+      "optional": true
+    },
+    "@deepseek/dsh-slots": {
+      "optional": true
+    }
   }
 }

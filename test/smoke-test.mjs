@@ -538,12 +538,25 @@ check('a one-character draft is asked for a full short sentence', () => {
     resetEffortRefusals()
   })
 
-  check('the route token belongs to the process, not to one apply()', () => {
-    // A reload re-runs apply(); the Desktop shell keeps handing out the old token.
+  await checkAsync('the route token belongs to the process, not to one apply()', async () => {
+    // A reload re-runs apply() while the Desktop shell keeps handing out the token it
+    // collected at boot. A fresh token on the second apply() would 401 every route until
+    // the whole app restarts — so the test has to call apply() twice to mean anything.
     const first = process.__dshComposerQuillToken
-    assert.equal(first === undefined || typeof first === 'string', true)
-    const again = process.__dshComposerQuillToken
-    assert.equal(first, again, 'the token must not change between reads')
+    assert.equal(typeof first, 'string', `the token must be published, saw ${typeof first}`)
+    assert.equal(first.length >= 32, true, `the token looks too short: ${String(first).length}`)
+    host.apply({
+      get: () => undefined,
+      agents: { get: () => ({ session: null }) },
+      llm: { async *stream() { yield { type: 'finish', reason: { kind: 'stop' } } } },
+      inject: (_deps, callback) => callback({
+        effect: () => () => {},
+        on: () => {},
+        webServer: { register: () => () => {} },
+        clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [{ id: 'dsh-composer-quill' }] }) },
+      }),
+    })
+    assert.equal(process.__dshComposerQuillToken, first, 'a second apply() must reuse the token')
   })
 
   check('a request with no browser signal is refused, even with the custom header', () => {
@@ -648,6 +661,54 @@ check('a one-character draft is asked for a full short sentence', () => {
     assert.ok(final && String(final.data.text).includes('接口超时'), JSON.stringify(sent.slice(-2)))
   })
 
+  await checkAsync('a suggestion cut off mid-sentence is asked for again, not delivered', async () => {
+    const seen = []
+    const { produceCompose } = host.__test
+    const session = {
+      id: 's-cut',
+      requestHeader: () => ({ config: { provider: 'p', model: 'thinking-model' } }),
+      snapshotEvents: () => [],
+    }
+    let call = 0
+    const ctx = {
+      get: () => undefined,
+      agents: { get: () => ({ session }) },
+      llm: {
+        async *stream(options) {
+          call += 1
+          seen.push(options.maxTokens)
+          if (call === 1) {
+            yield { type: 'text-delta', text: '，并按时间顺序把每一步的耗时、失败原' }
+            yield { type: 'finish', reason: { kind: 'max-tokens' } }
+            return
+          }
+          yield { type: 'text-delta', text: '，并按时间顺序把每一步的耗时、失败原因和重试次数都列出来。' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+    }
+    const events = [
+      { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这段构建日志整理一下' }] } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '好的。' }] } },
+    ]
+    const sent = []
+    await produceCompose(ctx, {
+      sessionId: 's-cut',
+      session,
+      events,
+      draft: '把这段构建日志',
+      key: 'cut-test-1',
+      send: (event, data) => sent.push({ event, data }),
+      locale: 'zh-CN',
+      forced: '',
+      signal: new AbortController().signal,
+    })
+    assert.equal(seen.length, 2, 'a truncated answer must be retried once')
+    assert.equal(seen[1] > seen[0], true, `the retry needs more room, saw ${JSON.stringify(seen)}`)
+    const final = sent.find((item) => item.event === 'final')
+    assert.ok(final && String(final.data.text).includes('重试次数都列出来'), JSON.stringify(sent.slice(-1)))
+  })
+
   await checkAsync('the model in the request is the model the Host calls', async () => {
     const seen = []
     const { produceCompose } = host.__test
@@ -729,6 +790,29 @@ check('maskSecrets hides the credential shapes we may see in a transcript', () =
   }
   // Ordinary text survives untouched.
   assert.equal(maskSecrets('帮我把这段日志整理一下'), '帮我把这段日志整理一下')
+})
+
+check('connection strings and header dumps are masked too', () => {
+  const { maskSecrets } = host.__test
+  // Shapes a proxy log or a pasted env file puts in front of the model. None of
+  // these matched before: the list stopped at provider-specific token formats.
+  const cases = [
+    ['postgres://admin:hunter2@db.internal/app', 'hunter2'],
+    ['DB_PASSWORD=hunter2!', 'hunter2'],
+    ['aws_secret_access_key = wJalrXUtnFEMIK7MDENGbPxRfiCY', 'wJalrXUtnFEMI'],
+    ['Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l', 'YWxhZGRpbjpvcGVuc2VzYW1l'],
+    ['Cookie: session=abc123def456ghi789', 'abc123def456ghi789'],
+    ['blob iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQ', 'iVBORw0KGgo'],
+  ]
+  for (const [input, secret] of cases) {
+    const masked = maskSecrets(input)
+    assert.ok(!masked.includes(secret), `leaked: ${masked}`)
+    assert.ok(masked.includes('redacted'), `no marker: ${masked}`)
+  }
+  // A long sentence and a repeated filler character are not blobs.
+  const prose = '把这一段构建日志按时间顺序逐行看一遍，标出每一次重试的耗时和失败原因，最后给结论'
+  assert.equal(maskSecrets(prose), prose)
+  assert.equal(maskSecrets('H'.repeat(200)), 'H'.repeat(200))
 })
 
 check('transcriptOf masks secrets on the way out', () => {
@@ -1130,6 +1214,40 @@ fixtureReset = () => {
 const moduleExports = globalThis.__ghostFactory.factory((name) => {
   if (name === 'react') return fakeReact
   throw new Error(`unexpected require(${name})`)
+})
+
+check('a stored suggestion keeps the draft out of the storage key', () => {
+  const c = moduleExports.__test
+  const marker = 'SECRET-DRAFT-MARKER-91'
+  c.saveSuggestion('s-privacy', 'compose', marker, ['尾巴'], 'v1', 'append')
+  const keys = Object.keys(c.readSuggestions())
+  assert.equal(keys.length >= 1, true)
+  assert.equal(keys.some((key) => key.includes(marker)), false)
+  // The hash has to be stable, or a stored answer could never be found again.
+  assert.deepEqual(c.loadSuggestion('s-privacy', 'compose', marker), ['尾巴'])
+  assert.equal(c.loadSuggestion('s-privacy', 'compose', `${marker}!`), null)
+})
+
+check('the turn counter map stays bounded', () => {
+  const c = moduleExports.__test
+  for (let index = 0; index < 60; index += 1) c.bumpEpoch(`s-epoch-${index}`)
+  const raw = window.localStorage.getItem('dsh.composer-quill.epoch')
+  const map = JSON.parse(raw ?? '{}')
+  assert.equal(Object.keys(map).length <= 40, true)
+  // The session we just bumped must survive its own pruning.
+  assert.equal(c.epochOf('s-epoch-59') >= 1, true)
+})
+
+check('a suggestion hydrated in another session does not answer this one', () => {
+  const gate = moduleExports.__test.gateFor
+  const live = { enabled: true, sessionId: 's-b', draft: '把这段日志排一下' }
+  const key = 'compose|把这段日志排一下'
+  const servedA = { key: `s-a|${key}`, at: 1000 }
+  const servedB = { key: `s-b|${key}`, at: 1000 }
+  assert.equal(gate({ live, served: servedA, now: 2000 }).verdict, 'send')
+  assert.equal(gate({ live, served: servedB, now: 2000 }).verdict, 'stop')
+  // A forced question (the model changed) may not be answered by a stored one.
+  assert.equal(gate({ live, served: servedB, now: 2000, force: true }).verdict, 'send')
 })
 
 check('client exports slots + locale inject', () => {
@@ -1657,6 +1775,28 @@ check('stored suggestions are reused, expire and clear per session', () => {
   assert.deepEqual(loadSuggestion('s-b', 'next', ''), ['y'])
 })
 
+check('a stored suggestion belongs to the model, language and effort it was asked with', () => {
+  const { saveSuggestion, loadSuggestion } = moduleExports.__test
+  const CONFIG_KEY = 'dsh.composer-quill.config'
+  window.localStorage.clear()
+  const use = (patch) => window.localStorage.setItem(CONFIG_KEY, JSON.stringify(patch))
+  use({ modelRoute: { provider: 'deepseek', model: 'deepseek-flash' }, language: 'zh', reasoning: 'off' })
+  saveSuggestion('s-scope', 'next', '', ['按这个模型给的'])
+  assert.deepEqual(loadSuggestion('s-scope', 'next', ''), ['按这个模型给的'])
+  // The Host keys its own cache on the route, the language and the effort; a
+  // browser-side record that ignores them replays another model's answer.
+  use({ modelRoute: { provider: 'deepseek', model: 'deepseek-pro' }, language: 'zh', reasoning: 'off' })
+  assert.equal(loadSuggestion('s-scope', 'next', ''), null, 'a different model must not reuse it')
+  use({ modelRoute: { provider: 'deepseek', model: 'deepseek-flash' }, language: 'en', reasoning: 'off' })
+  assert.equal(loadSuggestion('s-scope', 'next', ''), null, 'a different language must not reuse it')
+  use({ modelRoute: { provider: 'deepseek', model: 'deepseek-flash' }, language: 'zh', reasoning: 'max' })
+  assert.equal(loadSuggestion('s-scope', 'next', ''), null, 'a different thinking effort must not reuse it')
+  // Back to the scope it was written under: the record is still there.
+  use({ modelRoute: { provider: 'deepseek', model: 'deepseek-flash' }, language: 'zh', reasoning: 'off' })
+  assert.deepEqual(loadSuggestion('s-scope', 'next', ''), ['按这个模型给的'])
+  window.localStorage.clear()
+})
+
 check('hydrate shows a stored suggestion without a request', () => {
   const face = entryOf('conversation.input.dock').inject()
   const ghost = face.ghost
@@ -1816,6 +1956,19 @@ check('settings row renders the mode, pause and timeout controls', () => {
   const flat = JSON.stringify(tree)
   for (const marker of ['settings-mode', 'settings-debounce', 'settings-timeout', 'settings.manualHint']) {
     assert.ok(flat.includes(marker), `missing ${marker}`)
+  }
+})
+
+check('the pacing fields do not clamp while the user types', () => {
+  // `type="number"` reports "" between keystrokes; clamping that on every change made
+  // the field impossible to retype (delete the value, it jumps to the minimum).
+  const source = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+  for (const name of ['settings-debounce', 'settings-timeout']) {
+    const at = source.indexOf(`name: '${name}'`)
+    assert.equal(at > 0, true, `missing ${name}`)
+    const block = source.slice(at, at + 420)
+    assert.equal(block.includes('onCommit'), true, `${name} does not commit on blur`)
+    assert.equal(block.includes('onChange'), false, `${name} still clamps on every keystroke`)
   }
 })
 
@@ -3138,7 +3291,7 @@ group('client: gates')
     assert.equal(gate(base({ live: live({ enabled: false }) })), 'G1')
     assert.equal(gate(base({ live: live({ sessionId: null }) })), 'G1')
     assert.equal(gate(base({ blockedUntil: 20_000 })), 'G2')
-    assert.equal(gate(base({ served: { key: 'compose|帮我把这段日志', at: 9_000 } })), 'G3')
+    assert.equal(gate(base({ served: { key: 's1|compose|帮我把这段日志', at: 9_000 } })), 'G3')
     assert.equal(gate(base({ lastCall: { key: 'compose|帮我把这段日志', at: 9_500 } })), 'G4a')
     const answered = { sessionId: 's1', draft: '帮我把这段日志', attachmentKey: '', epoch: 1 }
     assert.equal(gate(base({ stored: { sessionId: 's1', kind: 'compose', phase: 'ready', request: answered, itemsRequest: answered } })), 'G4b')
@@ -3161,7 +3314,7 @@ group('client: gates')
   })
 
   check('the reuse gates report why they reused', () => {
-    assert.deepEqual(effects(base({ served: { key: 'compose|帮我把这段日志', at: 9_000 } })), ['report'])
+    assert.deepEqual(effects(base({ served: { key: 's1|compose|帮我把这段日志', at: 9_000 } })), ['report'])
     assert.deepEqual(
       effects(base({ stored: { sessionId: 's1', kind: 'compose', phase: 'empty', request: { sessionId: 's1', draft: '帮我把这段日志', attachmentKey: '', epoch: 2 }, itemsRequest: null } })),
       ['report', 'mark-last-call'],
@@ -3330,6 +3483,24 @@ group('host: usage')
 
     await loadUsage()
     assert.equal(usageSnapshot({}).lifetime.calls >= before, true)
+    resetUsage()
+  })
+
+  await checkAsync('a deliberate reset clears the ledger on disk instead of merging it back', async () => {
+    const { flushUsage, noteUsage, usageLedgerPath, resetUsage, usageSnapshot } = host.__test
+    const file = usageLedgerPath()
+    resetUsage()
+    noteUsage({ mode: 'compose', model: 'deepseek-flash', usage: { inputTokens: 40, outputTokens: 4 } })
+    await flushUsage()
+    // The old page of the ledger says one call; the reset says zero. Merging the
+    // bigger one back is what made "clear usage" change nothing while answering 200.
+    resetUsage()
+    const cleared = await flushUsage({ force: true })
+    assert.equal(cleared, true, 'the reset must reach the disk')
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(parsed.lifetime.calls, 0, `disk still holds ${parsed.lifetime.calls} calls`)
+    assert.equal(usageSnapshot({}).lifetime.calls, 0)
+    rmSync(file, { force: true })
     resetUsage()
   })
 

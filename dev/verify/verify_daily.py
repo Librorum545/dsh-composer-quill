@@ -71,6 +71,16 @@ def proposal_of(snap):
     return (snap.get("proposal") or {}).get("text", "")
 
 
+def _use_utf8_stdout():
+    # A GBK console (or a pipe captured by verify_with_retry) dies on the first `¥`
+    # in an evidence line: the run stopped at S45 and the 76-case tally never ran.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=CHROME or None)
@@ -783,8 +793,12 @@ def main() -> int:
         allowed_slow = int(elapsed_s / 1.5) + 3
         record(
             "S25 模型比重触发慢时取消有界",
-            aborts_slow <= allowed_slow,
-            f"{aborts_slow} 次取消 / {elapsed_s:.1f}s（上限 {allowed_slow}）",
+            # An upper bound alone passes for a build that never cancels anything, which
+            # is exactly the bug the "cancel on supersede" work removed: with a 3.2 s
+            # first delta and three bursts 700 ms apart, at least one superseded
+            # request has to be aborted.
+            aborts_slow <= allowed_slow and aborts_slow >= 1,
+            f"{aborts_slow} 次取消 / {elapsed_s:.1f}s（1 ≤ n ≤ {allowed_slow}）",
         )
         # A 3.2 s first delta plus three frames needs ~4.1 s; poll rather than guess.
         final_chip = ""
@@ -1617,13 +1631,26 @@ def main() -> int:
         h("typeLive('把这段构建日志')")
         page.wait_for_timeout(2500)
         s64 = h("ghostFit()")
-        alive = page.evaluate("1 + 1") == 2
+        # Prove the page still answers after a long suggestion: read something only a
+        # live, rendered composer can produce. `1 + 1 == 2` was true whatever happened.
+        # Liveness, not arithmetic: one more keystroke has to reach the editor after a
+        # 400-character suggestion was laid out. A frozen main thread fails here.
+        before_text = page.evaluate(
+            "() => (document.querySelector('[data-composer-input]')?.textContent ?? '')"
+        )
+        page.keyboard.type("啊")
+        page.wait_for_timeout(320)
+        after_text = page.evaluate(
+            "() => (document.querySelector('[data-composer-input]')?.textContent ?? '')"
+        )
+        alive = "啊" in after_text and len(after_text) > len(before_text)
         h("setComposeMode('ok')")
         record(
             "S64 长建议把输入框撑高，整段留在输入区里",
             s64.get("truncated") is False
             and (s64.get("chars") or 0) > 300
             and (s64.get("textHeight") or 0) > 120
+            and alive is True
             and s64.get("hostParent") == "BODY"
             # 不再有自己的底板：靠宿主那张卡片长高来装下灰字
             and s64.get("panelExists") is False
@@ -1633,6 +1660,65 @@ def main() -> int:
             f"字数={s64.get('chars')} 截断={s64.get('truncated')} 灰字高={s64.get('textHeight')} "
             f"卡片高={s64.get('cardHeight')} 卡内余量={s64.get('insideCard')} "
             f"底板={s64.get('panelExists')} 编辑器min-h={s64.get('editorMinHeight')} 应答={alive}",
+        )
+
+        # ---- S65 安全网只读本 dock 的输入框：别的框里没发出的草稿不许外发
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("secondComposer('FOREIGN-PANE-DRAFT 把这段日志按时间顺序排一下')")
+        # 安全网 3s 一跳；等两跳，让「读错输入框」这件事有两次机会发生
+        page.wait_for_timeout(4200)
+        s65_calls = h("calls.map(c => c.draft)")
+        s65_foreign = [d for d in (s65_calls or []) if "FOREIGN-PANE-DRAFT" in (d or "")]
+        s65_mine = h("draft()")
+        record(
+            "S65 别的输入框里的草稿不会被当成这个会话的草稿",
+            s65_foreign == [] and "FOREIGN-PANE-DRAFT" not in (s65_mine or ""),
+            f"外发={s65_foreign} 本框={s65_mine!r}",
+        )
+
+        # ---- S67 首字符还没进 React 时按 Tab：下一句不许落在用户打的字后面
+        h("clearSuggestions()")
+        h("setComposeMode('ok')")
+        h("typeLive('')")
+        page.wait_for_timeout(2500)
+        s67_before = proposal_of(h("snapshot()"))
+        s67 = h("typeAheadAccept('X')")
+        page.wait_for_timeout(400)
+        s67_draft = h("draft()")
+        record(
+            "S67 下一句建议只落进空输入框",
+            bool(s67_before) and s67_draft == "X",
+            f"候选={s67_before[:16]!r} 结果={s67_draft!r} tab={s67}",
+        )
+
+        # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
+        page.evaluate(
+            "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
+        )
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("setComposeMode('stall')")
+        h("typeLive('把这一段构建日志按时间顺序排一下')")
+        # 客户端超时是 2.5s；等 4.2s 让「自己 abort 掉并报错」有机会发生
+        page.wait_for_timeout(4200)
+        s66_error = page.evaluate(
+            "() => { const n = document.querySelector('[data-composer-quill=\"dock-error\"]');"
+            " return n ? n.textContent : '' }"
+        )
+        s66_aborts = h("aborts()")
+        h("setComposeMode('ok')")
+        page.evaluate("() => localStorage.removeItem('dsh.composer-quill.config')")
+        record(
+            "S66 模型一直不回来时客户端自己超时",
+            "timed out" in (s66_error or "") and int(s66_aborts or 0) >= 1,
+            f"错误行={s66_error!r} 中断={s66_aborts}",
         )
 
         record("S9 无页面异常", not errors, f"errors={errors[:2]}")
@@ -1649,10 +1735,11 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 76
+EXPECTED_SCENARIOS = 79
 
 
 if __name__ == "__main__":
+    _use_utf8_stdout()
     try:
         code = main()
         if EXPECTED_SCENARIOS is not None and len(results) != EXPECTED_SCENARIOS:

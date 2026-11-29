@@ -1,5 +1,11 @@
 name: tests
 
+# This workflow runs install scripts from the repository (npm ci, pip, playwright).
+# With no `permissions:` block a called workflow inherits the caller's — publish.yml
+# asks for `id-token: write`, which would hand a build script a publishing token.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -21,6 +27,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      # Root dependencies are needed for the type check only: the suite itself has
+      # no runtime dependencies. Without `npm ci` here, `check:types` silently did
+      # not run anywhere.
+      - name: Install dev dependencies
+        run: npm ci --no-audit --no-fund
+      # A release writes the version into three files by hand. Nothing compared them
+      # before, so a tag could ship a package whose UI says another version.
+      - name: Version and build stamps agree
+        run: npm run check:version
+      - name: The built client matches its sources
+        run: npm run check:client
+      - name: Types
+        run: npm run check:types
       # The suite runs without DSH and without a browser: host helpers, the client
       # factory, route auth and the streaming frame order are all stubbed.
       - name: Unit tests
@@ -48,7 +67,7 @@ jobs:
       - name: Install Playwright and Chromium
         run: |
           python -m pip install --upgrade pip
-          pip install playwright
+          pip install -r dev/requirements.txt
           python -m playwright install --with-deps chromium
       - name: Browser scenarios
         run: python dev/verify/verify_daily.py

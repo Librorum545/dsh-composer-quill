@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +29,14 @@ DEFAULT_LEDGER = HERE.parent / "flake-ledger.json"
 RESULT = re.compile(r"^\s*(PASS|FAIL)\s+(.+?)\s{2,}(.*)$")
 
 
+def _utf8_env() -> dict[str, str]:
+    # The child prints `¥` in its evidence lines; a GBK pipe turns that into a crash
+    # and the retry runner reads the crash as "every case failed".
+    env = dict(os.environ)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
 def run_once(script: Path) -> tuple[int, dict[str, bool], str]:
     proc = subprocess.run(
         [sys.executable, str(script)],
@@ -36,6 +45,7 @@ def run_once(script: Path) -> tuple[int, dict[str, bool], str]:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=_utf8_env(),
     )
     output = (proc.stdout or "") + (proc.stderr or "")
     outcomes: dict[str, bool] = {}
