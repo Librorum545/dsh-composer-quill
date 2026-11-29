@@ -68,11 +68,11 @@
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
       const ghostLayer = layer.current
       const { history, historyRef, bumpHistoryEpoch } = useComposerHistory(sessionId)
-      // The switch is a preference; the streak is the store's own count.
-      const suppressRewritesOn = settings.suppressRewrites !== false
+      // The ignore limit is a preference; the streak is the store's own count.
+      const ignoreLimit = settings.ignoreLimit ?? 1
       React.useEffect(() => {
-        ghost.setSuppressRewrites?.(suppressRewritesOn)
-      }, [ghost, suppressRewritesOn])
+        ghost.setIgnoreLimit?.(ignoreLimit)
+      }, [ghost, ignoreLimit])
 
       useMountBeacon({ beaconSent, sessionId, session, report, running, draft, props, inputActions, input })
 
@@ -400,6 +400,7 @@
       useComposerKeys({
         visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef,
         composing, latest, lastRequested, request, sendDock,
+        keys: settings.keys ?? DEFAULT_KEYS,
       })
 
       // A permanently visible row: a proposal, a pending note, or the key hints.
@@ -464,6 +465,12 @@
       const position = nextActive && items.length > 1
         ? ` · ${t('hint.position').replace('{index}', String(state.index + 1)).replace('{total}', String(items.length))}`
         : ''
+      // The idle hint names the chords actually in force, not the factory defaults.
+      const activeKeys = settings.keys ?? DEFAULT_KEYS
+      const keysHint = t('hint.keys')
+        .replace('{accept}', () => activeKeys.accept)
+        .replace('{dismiss}', () => activeKeys.dismiss)
+        .replace('{manual}', () => activeKeys.manual)
       const chipStyle = {
         display: 'inline-flex',
         alignItems: 'center',
@@ -491,7 +498,7 @@
             padding: '0 2px 4px',
             minHeight: '22px',
           },
-        }, renderStatusChip({ t, hintKey, statusText, failureText, position, running, chipStyle, pendingAny, onAccept: () => acceptRef.current(true), onUndo: () => undo(), onRetry: () => retry(), undoReady: undoOffer !== null, emptyReady: showEmpty })),
+        }, renderStatusChip({ t, hintKey, statusText, failureText, position, running, chipStyle, pendingAny, acceptKey: activeKeys.accept, keysHint, onAccept: () => acceptRef.current(true), onUndo: () => undo(), onRetry: () => retry(), undoReady: undoOffer !== null, emptyReady: showEmpty })),
         h('span', {
           role: 'status',
           'aria-live': 'polite',
@@ -596,15 +603,17 @@
       const config = props.config ?? defaultConfig()
       // GhostSettingsRow defines these inside its own body; this component renders
       // before it, so it carries its own copies rather than reaching across.
-      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '17px' }
+      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
       const fieldStyle = {
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--dsw-alias-bg-overlay)',
         color: 'var(--dsw-alias-label-primary)',
         border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: '6px',
-        padding: '4px 8px',
-        fontSize: '13px',
-        lineHeight: '20px',
+        height: '28px',
+        padding: '0 8px',
+        boxSizing: 'border-box',
+        fontSize: '12px',
+        lineHeight: '18px',
       }
       const [providers, setProviders] = React.useState(null)
       const [failed, setFailed] = React.useState(false)
@@ -635,10 +644,10 @@
           ? t('settings.model.loading')
           : providers.length === 0
             ? t('settings.model.empty')
-            : t('settings.model.hint')
+            : ''
       const disabled = providers === null || (providers.length === 0 && !failed)
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', width: '100%' } },
         h('select', {
           'data-composer-quill': 'settings-model',
           'aria-label': t('settings.model'),
@@ -656,10 +665,191 @@
             setValue(route)
             config.set({ modelRoute: route })
           },
-          style: { ...fieldStyle, width: '260px' },
+          style: { ...fieldStyle, width: '100%' },
         }, options),
-        h('div', { style: hintStyle }, hint),
+        hint === '' ? null : h('div', { style: { ...hintStyle, width: '100%', textAlign: 'left' } }, hint),
       )
+    }
+
+    const KEY_FIELDS = ['accept', 'dismiss', 'manual']
+
+    /**
+     * One shortcut row: the current chord is itself the button. Clicking it starts
+     * recording, the next complete chord is captured, and anything that is not the
+     * default goes through the warning dialog instead of being saved silently.
+     */
+    function KeyRecorder(props) {
+      const { t, config, field, value, keys, onWarn } = props
+      const [recording, setRecording] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const buttonRef = React.useRef(null)
+      const label = t(`settings.keys.${field}`)
+
+      React.useEffect(() => {
+        if (!recording) return undefined
+        const onKeyDown = (event) => {
+          // Recording owns the keyboard: the host must not act on the chord we are
+          // about to store (Escape closing the panel, Tab moving focus, and so on).
+          event.preventDefault()
+          event.stopPropagation()
+          // A modifier alone is not a chord: wait for the key it modifies.
+          if (/^(Control|Shift|Alt|Meta)$/.test(event.key)) return
+          const chord = hotkeyFromEvent(event)
+          if (chord === null) {
+            setError(t('settings.keys.needKey'))
+            return
+          }
+          if (!isSafeHotkey(chord)) {
+            setError(t('settings.keys.unsafe'))
+            return
+          }
+          const clash = KEY_FIELDS.find((name) => name !== field && keys[name] === chord)
+          if (clash !== undefined) {
+            setError(t('settings.keys.duplicate').replace('{name}', () => t(`settings.keys.${clash}`)))
+            return
+          }
+          setRecording(false)
+          setError('')
+          if (chord === value) return
+          // Returning to the default is the recommended direction: no warning.
+          if (chord === DEFAULT_KEYS[field]) {
+            config.set({ keys: { ...keys, [field]: chord } })
+            return
+          }
+          onWarn(field, chord)
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [recording, value, keys, field, config, onWarn, t])
+
+      const start = () => {
+        setError('')
+        setRecording(true)
+        // Focus stays on the button so the captured keydown has one obvious target.
+        if (buttonRef.current !== null && typeof buttonRef.current.focus === 'function') buttonRef.current.focus()
+      }
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', width: '100%' } },
+        h('button', {
+          ref: buttonRef,
+          type: 'button',
+          'data-composer-quill': `settings-key-${field}`,
+          'aria-label': `${label}：${recording ? t('settings.keys.listening') : value}`,
+          title: recording ? t('settings.keys.listening') : t('settings.keys.recordHint'),
+          onClick: () => {
+            if (recording) {
+              setRecording(false)
+              setError('')
+              return
+            }
+            start()
+          },
+          style: {
+            width: '100%',
+            height: '28px',
+            padding: '0 8px',
+            boxSizing: 'border-box',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            borderRadius: '6px',
+            border: `1px solid ${recording ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'}`,
+            background: 'var(--dsw-alias-bg-overlay)',
+            color: 'var(--dsw-alias-label-primary)',
+            font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+          h('span', {
+            style: { fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace)', fontSize: '12px' },
+          }, recording ? t('settings.keys.listening') : value),
+          h('span', {
+            style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', whiteSpace: 'nowrap' },
+          }, recording ? t('settings.keys.cancel') : t('settings.keys.record'))),
+        error === ''
+          ? null
+          : h('div', { style: { width: '100%', color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', textAlign: 'left' } }, error))
+    }
+
+    /**
+     * A one-shot warning before a non-default shortcut is saved. It lives for the
+     * length of the decision instead of sitting in the panel as permanent copy.
+     */
+    function KeyWarningDialog(props) {
+      const { t, chord, onCancel, onConfirm } = props
+      React.useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          onCancel()
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [onCancel])
+      const buttonStyle = (primary) => ({
+        height: '28px',
+        padding: '0 12px',
+        borderRadius: '6px',
+        border: primary ? '1px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l2)',
+        background: primary ? 'var(--dsw-alias-brand-primary)' : 'transparent',
+        color: primary ? 'var(--dsw-alias-bg-overlay, #fff)' : 'var(--dsw-alias-label-secondary)',
+        font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
+        cursor: 'pointer',
+      })
+      return h('div', {
+        role: 'presentation',
+        style: {
+          position: 'fixed',
+          inset: 0,
+          zIndex: 2147483000,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'rgba(0, 0, 0, 0.32)',
+        },
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onCancel() },
+      },
+        h('div', {
+          role: 'alertdialog',
+          'aria-modal': 'true',
+          'aria-label': t('settings.keys.warnTitle'),
+          'data-composer-quill': 'key-warning',
+          style: {
+            width: '340px',
+            maxWidth: 'calc(100vw - 48px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            padding: '16px',
+            borderRadius: '10px',
+            border: '1px solid var(--dsw-alias-border-l2)',
+            background: 'var(--dsw-alias-bg-overlay, #fff)',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.18)',
+          },
+        },
+          h('div', {
+            style: { fontSize: '14px', lineHeight: '20px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+          }, t('settings.keys.warnTitle')),
+          h('div', {
+            style: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' },
+          }, t('settings.keys.warnBody').replace('{key}', () => chord)),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '2px' } },
+            h('button', {
+              type: 'button',
+              'data-composer-quill': 'key-warning-cancel',
+              autoFocus: true,
+              onClick: onCancel,
+              style: buttonStyle(false),
+            }, t('settings.keys.warnCancel')),
+            h('button', {
+              type: 'button',
+              'data-composer-quill': 'key-warning-confirm',
+              onClick: onConfirm,
+              style: buttonStyle(true),
+            }, t('settings.keys.warnConfirm')))))
     }
 
     function GhostSettingsRow(props) {
@@ -668,25 +858,59 @@
       const settings = React.useSyncExternalStore(config.subscribe, config.getSnapshot)
       const nextEnabled = settings.nextEnabled === true
       const composeEnabled = settings.composeEnabled === true
-      const suppressRewritesOn = settings.suppressRewrites !== false
+      const ignoreLimit = settings.ignoreLimit ?? 1
+      const keys = settings.keys ?? DEFAULT_KEYS
+      const [pendingKey, setPendingKey] = React.useState(null)
+      const requestKeySave = React.useCallback((field, chord) => setPendingKey({ field, chord }), [])
+      const cancelKeySave = React.useCallback(() => setPendingKey(null), [])
+      const confirmKeySave = React.useCallback(() => {
+        if (pendingKey === null) return
+        config.set({ keys: { ...keys, [pendingKey.field]: pendingKey.chord } })
+        setPendingKey(null)
+      }, [config, keys, pendingKey])
 
-      // One visual language: a quiet label on the left, the control on the right.
-      const labelStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: '18px' }
-      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '17px' }
-      const sectionStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', letterSpacing: '0.04em', padding: '12px 0 4px' }
+      // One visual language: a quiet label left, one fixed-width control column
+      // right. Every field shares that width, so the right edges line up.
+      const labelStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '13px', lineHeight: '20px' }
+      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
+      const sectionStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', letterSpacing: '0.02em', padding: '16px 0 2px' }
       const fieldStyle = {
         height: '28px',
+        width: '100%',
         padding: '0 8px',
+        boxSizing: 'border-box',
         borderRadius: '6px',
         border: '1px solid var(--dsw-alias-border-l2)',
         background: 'var(--dsw-alias-bg-overlay)',
         color: 'var(--dsw-alias-label-primary)',
         font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
       }
+      const gridStyle = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 260px', alignItems: 'center', columnGap: '16px', minHeight: '34px', padding: '2px 0' }
+      const controlStyle = { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', width: '260px', boxSizing: 'border-box' }
       const section = (text) => h('div', { style: sectionStyle }, text)
-      const row = (label, control) => h('div', {
-        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', minHeight: '32px' },
-      }, h('span', { style: labelStyle }, label), control)
+      /** Label left, control right, optional explanation under the control. */
+      const row = (label, control, hint) => {
+        const hasHint = !(hint === undefined || hint === null || hint === '')
+        return h('div', { style: gridStyle },
+          h('span', {
+            // With a hint the right cell is taller than the control: keep the label
+            // level with the control itself instead of centring against the hint.
+            style: hasHint ? { ...labelStyle, alignSelf: 'start', paddingTop: '4px' } : labelStyle,
+          }, label),
+          h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', width: '260px', boxSizing: 'border-box' } },
+            h('div', { style: { ...controlStyle, width: '100%' } }, control),
+            hasHint
+              ? h('div', {
+                style: { ...hintStyle, width: '100%', textAlign: 'left', whiteSpace: 'pre-line' },
+              }, hint)
+              : null))
+      }
+      /** Label and its explanation on the left, control right. */
+      const rowWithHint = (label, hint, control) => h('div', { style: gridStyle },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
+          h('span', { style: labelStyle }, label),
+          h('div', { style: hintStyle }, hint)),
+        h('div', { style: controlStyle }, control))
       const switchButton = (on, label, onToggle, key) => h('button', {
         type: 'button',
         role: 'switch',
@@ -706,105 +930,123 @@
           display: 'flex',
           alignItems: 'center',
           justifyContent: on ? 'flex-end' : 'flex-start',
-          background: on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)',
+          background: on ? 'var(--dsw-alias-brand-primary, #4d6bfe)' : 'var(--dsw-alias-border-l2, #d0d3d9)',
           transition: 'background 120ms ease',
         },
       }, h('span', {
-        style: { width: '16px', height: '16px', borderRadius: '50%', background: 'var(--dsw-alias-bg-overlay)' },
+        style: { width: '16px', height: '16px', borderRadius: '50%', background: 'var(--dsw-alias-bg-overlay, #fff)' },
       }))
+      const numberField = (key, label, value, min, max, step, onValue) => h('div', {
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', width: '100%' },
+      },
+        h('input', {
+          'data-composer-quill': key,
+          'aria-label': label,
+          type: 'number',
+          min,
+          max,
+          step,
+          value,
+          onChange: (event) => onValue(Number(event.target.value)),
+          style: { ...fieldStyle, width: '96px' },
+        }),
+        h('span', { style: { ...hintStyle, whiteSpace: 'nowrap' } }, 'ms'))
 
       const learning = learningSummary()
       const learningText = learning.shown === 0
         ? t('settings.learningEmpty')
         : `${learning.accepted}/${learning.shown}（${Math.round((learning.rate ?? 0) * 100)}%）`
 
-      return h('div', {
-        'data-composer-quill': 'settings-row',
-        style: { display: 'flex', flexDirection: 'column', maxWidth: '520px', padding: '4px 0 8px' },
-      },
-        h('div', { style: { color: 'var(--dsw-alias-label-primary)', fontSize: '14px', lineHeight: '20px' } }, t('settings.title')),
-        h('div', { style: { ...labelStyle, marginTop: '2px' } }, t('settings.description')),
-
-        section(t('settings.section.capability')),
-        row(t('settings.next'), switchButton(nextEnabled, t('settings.next'), () => config.set({ nextEnabled: !nextEnabled }), 'settings-next')),
-        row(t('settings.compose'), switchButton(composeEnabled, t('settings.compose'), () => config.set({ composeEnabled: !composeEnabled }), 'settings-compose')),
-
-        section(t('settings.section.behaviour')),
-        row(t('settings.mode'), h('select', {
-          'data-composer-quill': 'settings-mode',
-          'aria-label': t('settings.mode'),
-          value: settings.mode,
-          onChange: (event) => config.set({ mode: event.target.value }),
-          style: { ...fieldStyle, width: '132px' },
+      return h(React.Fragment, null,
+        h('div', {
+          'data-composer-quill': 'settings-row',
+          style: { display: 'flex', flexDirection: 'column', maxWidth: '520px', padding: '4px 0 8px' },
         },
-          h('option', { value: 'auto' }, t('settings.mode.auto')),
-          h('option', { value: 'manual' }, t('settings.mode.manual')))),
-        row(t('settings.suppress'), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          switchButton(suppressRewritesOn, t('settings.suppress'), () => config.set({ suppressRewrites: !suppressRewritesOn }), 'settings-suppress'),
-          h('div', { style: hintStyle }, t('settings.suppress.hint')))),
-        row(t('settings.language'), h('select', {
-          'data-composer-quill': 'settings-language',
-          'aria-label': t('settings.language'),
-          value: settings.language,
-          onChange: (event) => config.set({ language: event.target.value }),
-          style: { ...fieldStyle, width: '132px' },
-        },
-          h('option', { value: 'auto' }, `${t('settings.language.auto')}（${browserLocale() || 'zh'}）`),
-          h('option', { value: 'zh' }, '中文'),
-          h('option', { value: 'en' }, 'English'))),
+          h('div', {
+            style: { color: 'var(--dsw-alias-label-primary)', fontSize: '15px', lineHeight: '22px', fontWeight: 600 },
+          }, t('settings.title')),
 
-        section(t('settings.section.model')),
-        row(t('settings.model'), h(ModelPicker, { t, config })),
-        row(t('settings.reasoning'), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          h('select', {
+          section(t('settings.section.keys')),
+          row(t('settings.keys.accept'), h(KeyRecorder, { t, config, field: 'accept', value: keys.accept, keys, onWarn: requestKeySave })),
+          row(t('settings.keys.dismiss'), h(KeyRecorder, { t, config, field: 'dismiss', value: keys.dismiss, keys, onWarn: requestKeySave })),
+          row(t('settings.keys.manual'), h(KeyRecorder, { t, config, field: 'manual', value: keys.manual, keys, onWarn: requestKeySave })),
+
+          section(t('settings.section.capability')),
+          rowWithHint(t('settings.next'), t('settings.next.hint'),
+            switchButton(nextEnabled, t('settings.next'), () => config.set({ nextEnabled: !nextEnabled }), 'settings-next')),
+          rowWithHint(t('settings.compose'), t('settings.compose.hint'),
+            switchButton(composeEnabled, t('settings.compose'), () => config.set({ composeEnabled: !composeEnabled }), 'settings-compose')),
+
+          section(t('settings.section.behaviour')),
+          row(t('settings.mode'), h('select', {
+            'data-composer-quill': 'settings-mode',
+            'aria-label': t('settings.mode'),
+            value: settings.mode,
+            onChange: (event) => config.set({ mode: event.target.value }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'auto' }, t('settings.mode.auto')),
+            h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          row(t('settings.ignoreLimit'), h('select', {
+            'data-composer-quill': 'settings-ignore-limit',
+            'aria-label': t('settings.ignoreLimit'),
+            value: ignoreLimit,
+            onChange: (event) => config.set({ ignoreLimit: Number(event.target.value) }),
+            style: fieldStyle,
+          },
+            h('option', { value: 0 }, t('settings.ignoreLimit.off')),
+            h('option', { value: 1 }, t('settings.ignoreLimit.one')),
+            h('option', { value: 2 }, t('settings.ignoreLimit.two'))),
+            t('settings.ignoreLimit.hint')),
+          row(t('settings.language'), h('select', {
+            'data-composer-quill': 'settings-language',
+            'aria-label': t('settings.language'),
+            value: settings.language,
+            onChange: (event) => config.set({ language: event.target.value }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'auto' }, `${t('settings.language.auto')} (${browserLocale() || 'zh'})`),
+            h('option', { value: 'zh' }, '中文'),
+            h('option', { value: 'en' }, 'English'))),
+
+          section(t('settings.section.model')),
+          row(t('settings.model'), h(ModelPicker, { t, config })),
+          row(t('settings.reasoning'), h('select', {
             'data-composer-quill': 'settings-reasoning',
             'aria-label': t('settings.reasoning'),
             value: settings.reasoning,
             onChange: (event) => config.set({ reasoning: event.target.value }),
-            style: { ...fieldStyle, width: '260px' },
+            style: fieldStyle,
           },
             h('option', { value: 'off' }, t('settings.reasoning.off')),
             h('option', { value: 'low' }, t('settings.reasoning.low')),
             h('option', { value: 'high' }, t('settings.reasoning.high')),
             h('option', { value: 'max' }, t('settings.reasoning.max'))),
-          h('div', { style: hintStyle }, t('settings.reasoning.hint')))),
+            t('settings.reasoning.hint')),
 
-        section(t('settings.section.pace')),
-        row(t('settings.debounce'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-debounce',
-            'aria-label': t('settings.debounce'),
-            type: 'number',
-            min: 80,
-            max: 2000,
-            step: 50,
-            value: settings.debounceMs,
-            onChange: (event) => config.set({ debounceMs: Number(event.target.value) }),
-            style: { ...fieldStyle, width: '84px' },
-          }),
-          h('span', { style: hintStyle }, 'ms'))),
-        row(t('settings.timeout'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-timeout',
-            'aria-label': t('settings.timeout'),
-            type: 'number',
-            min: 3000,
-            max: 60000,
-            step: 1000,
-            value: settings.timeoutMs,
-            onChange: (event) => config.set({ timeoutMs: Number(event.target.value) }),
-            style: { ...fieldStyle, width: '96px' },
-          }),
-          h('span', { style: hintStyle }, 'ms'))),
+          section(t('settings.section.pace')),
+          row(t('settings.debounce'), numberField(
+            'settings-debounce', t('settings.debounce'), settings.debounceMs, 80, 2000, 50,
+            (next) => config.set({ debounceMs: next }))),
+          row(t('settings.timeout'), numberField(
+            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
+            (next) => config.set({ timeoutMs: next }))),
 
-        section(t('settings.section.keys')),
-        h('div', { style: hintStyle }, t('settings.manualHint')),
+          section(t('settings.section.usage')),
+          h(UsagePanel, { t, sessionId: props.sessionId }),
 
-        section(t('settings.section.usage')),
-      h(UsagePanel, { t, sessionId: props.sessionId }),
-
-      section(t('settings.section.learning')),
-        h('div', { style: hintStyle }, `${t('settings.learning')}：${learningText}`))
+          section(t('settings.section.learning')),
+          row(t('settings.learning'), h('span', {
+            style: { ...labelStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+          }, learningText))),
+        pendingKey === null
+          ? null
+          : h(KeyWarningDialog, {
+            t,
+            chord: pendingKey.chord,
+            onCancel: cancelKeySave,
+            onConfirm: confirmKeySave,
+          }))
     }
 
     

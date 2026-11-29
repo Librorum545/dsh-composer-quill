@@ -45,10 +45,9 @@ window.__ModuleLoader__.load({
     const CLIENT_HEADER = 'x-composer-quill-client'
       const NEXT_DEBOUNCE_MS = 320
     const COMPOSE_DEBOUNCE_MS = 120
-    // Consecutive suggestions ignored before rewrites are withheld. One ignore is
-    // already a decision — in real traffic the streak almost never reached two
-    // (237 sessions: 17 reached one, none reached two), so the rule needs the
-    // first ignore; one accept restores rewrites.
+    // Default number of consecutive ignored suggestions before rewrites are withheld.
+    // Measured traffic almost never reached two, so the default is one; the setting
+    // can move it to off or two.
     const IGNORE_STREAK_LIMIT = 1
 /** While the draft stays inside the on-screen proposal, wait this long. */
 const COVERED_DEBOUNCE_MS = 1200
@@ -66,9 +65,9 @@ const COVERED_DEBOUNCE_MS = 1200
     const DEDUPE_MS = 900
 
     const zh = {
-      'hint.accept': '按 Tab 采纳',
-      'hint.complete': '按 Tab 补全',
-      'hint.replace': '按 Tab 采用改写',
+      'hint.accept': '按 {key} 采纳',
+      'hint.complete': '按 {key} 补全',
+      'hint.replace': '按 {key} 采用改写',
       'hint.pending': '补写中…',
       'hint.error': '建议失败',
       'hint.empty': '已补写 · 无待改项',
@@ -76,14 +75,13 @@ const COVERED_DEBOUNCE_MS = 1200
       'hint.undo': '撤销',
       'hint.retry': '重试',
       'hint.retrying': '重试中…',
-      'hint.keys': 'Tab 采纳 · Esc 关闭 · Ctrl+Shift+Space 手动',
+      'hint.keys': '{accept} 采纳 · {dismiss} 关闭 · {manual} 手动',
       'hint.busy': '回答中 · 建议暂停',
-      'hint.history': '按 Tab 补全（历史）',
+      'hint.history': '按 {key} 补全（历史）',
       'hint.position': '第 {index}/{total} 条，←/→ 切换',
       'status.prefix': '建议：',
       'nav': '续笔',
       'settings.title': '续笔',
-      'settings.description': '回合结束后预测下一句，打字时补写并顺带整理草稿；Tab 采用，发送还是你自己按',
       'settings.section.capability': '能力',
       'settings.section.behaviour': '行为',
       'settings.section.pace': '节奏',
@@ -91,20 +89,36 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.section.learning': '学习',
       'settings.section.usage': '消耗',
   'settings.section.model': '模型',
-  'settings.model': '建议用哪个模型',
+  'settings.model': '插件使用模型',
   'settings.model.follow': '跟随当前会话',
   'settings.model.loading': '读取中…',
   'settings.model.failed': '读取失败，跟随会话',
   'settings.model.empty': '没有可选的模型，跟随会话',
-  'settings.model.hint': '下一句、补写、改写都走这里选的模型，不影响会话本身。',
   'settings.reasoning': '思考强度',
   'settings.reasoning.off': '关闭（最快）',
   'settings.reasoning.low': '低',
   'settings.reasoning.high': '高',
   'settings.reasoning.max': '最高',
-  'settings.reasoning.hint': '补全用不上深度思考；调高会更慢、更贵，但复杂改写可能更准。',
-  'settings.suppress': '忽略一次后暂停整段改写',
-  'settings.suppress.hint': '忽略一条建议后，只保留在句尾接着写；整段改写暂停，采纳一次即恢复。',
+  'settings.reasoning.hint': '更高的思考强度可能更准，同时也会更慢、更贵',
+  'settings.ignoreLimit': '忽略次数',
+  'settings.ignoreLimit.off': '关闭',
+  'settings.ignoreLimit.one': '1 次',
+  'settings.ignoreLimit.two': '2 次',
+  'settings.ignoreLimit.hint': '连续忽略若干次建议即暂停整段改写，\n改为句尾续写；采纳一次即恢复',
+  'settings.keys.accept': '采纳',
+  'settings.keys.dismiss': '关闭',
+  'settings.keys.manual': '手动',
+  'settings.keys.record': '录制',
+  'settings.keys.recordHint': '点击后按下新的快捷键',
+  'settings.keys.listening': '按下快捷键…',
+  'settings.keys.cancel': '取消',
+  'settings.keys.needKey': '还需要再按一个键',
+  'settings.keys.unsafe': '这个键会占用正常输入；请加 Ctrl / Alt / Meta，或改用 F1–F12 等功能键',
+  'settings.keys.duplicate': '与「{name}」重复',
+  'settings.keys.warnTitle': '修改按键不推荐',
+  'settings.keys.warnBody': '「{key}」不是默认按键。自定义组合可能与其他快捷键冲突，也可能拦住正常输入；确认要保存吗？',
+  'settings.keys.warnConfirm': '仍然保存',
+  'settings.keys.warnCancel': '取消',
       'usage.today': '今天',
       'usage.session': '本会话',
       'usage.lifetime': '累计',
@@ -115,22 +129,23 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.loading': '读取中…',
       'usage.failed': '读取失败',
       'settings.next': '下一句',
+      'settings.next.hint': '回合结束后给出下一轮的建议',
       'settings.compose': '补写',
+      'settings.compose.hint': '输入时给出补写和草稿整理',
       'settings.mode': '模式',
       'settings.mode.auto': '自动',
       'settings.mode.manual': '仅手动',
-      'settings.debounce': '停顿（毫秒）',
-      'settings.timeout': '超时（毫秒）',
+      'settings.debounce': '停顿',
+      'settings.timeout': '超时',
       'settings.language': '语言',
       'settings.language.auto': '跟随系统',
       'settings.learning': '采纳反馈',
-      'settings.learningEmpty': '还没有样本（Tab 采纳 / Esc 忽略都会计入）',
-      'settings.manualHint': '手动触发：Ctrl+Shift+Space',
+      'settings.learningEmpty': '还没有样本（采纳 / 忽略都会计入）',
     }
     const en = {
-      'hint.accept': 'Press Tab to accept',
-      'hint.complete': 'Press Tab to complete',
-      'hint.replace': 'Press Tab to use the rewrite',
+      'hint.accept': 'Press {key} to accept',
+      'hint.complete': 'Press {key} to complete',
+      'hint.replace': 'Press {key} to use the rewrite',
       'hint.pending': 'Composing…',
       'hint.error': 'Suggestion failed',
       'hint.empty': 'Nothing to change',
@@ -138,14 +153,13 @@ const COVERED_DEBOUNCE_MS = 1200
       'hint.undo': 'Undo',
       'hint.retry': 'Retry',
       'hint.retrying': 'Retrying…',
-      'hint.keys': 'Tab accepts · Esc dismisses · Ctrl+Shift+Space manually',
+      'hint.keys': '{accept} accepts · {dismiss} dismisses · {manual} manually',
       'hint.busy': 'Replying · suggestions paused',
-      'hint.history': 'Press Tab to complete from history',
+      'hint.history': 'Press {key} to complete from history',
       'hint.position': 'Suggestion {index}/{total}, ←/→ to switch',
       'status.prefix': 'Completion: ',
       'nav': 'Quill',
       'settings.title': 'Quill — composer completion',
-      'settings.description': 'Predicts your next message, and finishes plus tidies the draft while you type; Tab applies; you still press send',
       'settings.section.capability': 'Capabilities',
       'settings.section.behaviour': 'Behaviour',
       'settings.section.pace': 'Timing',
@@ -153,20 +167,36 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.section.learning': 'Learning',
       'settings.section.usage': 'Usage',
   'settings.section.model': 'Model',
-  'settings.model': 'Model for suggestions',
+  'settings.model': 'Model used by the plugin',
   'settings.model.follow': 'Follow the current session',
   'settings.model.loading': 'Loading…',
   'settings.model.failed': 'Could not load; following the session',
   'settings.model.empty': 'No models offered; following the session',
-  'settings.model.hint': 'Next message, completion and rewrite all use this model. The session is untouched.',
   'settings.reasoning': 'Thinking',
   'settings.reasoning.off': 'Off (fastest)',
   'settings.reasoning.low': 'Low',
   'settings.reasoning.high': 'High',
   'settings.reasoning.max': 'Max',
-  'settings.reasoning.hint': 'Completions rarely need deep thinking; higher is slower and dearer, though a tangled rewrite may land better.',
-  'settings.suppress': 'Pause rewrites after one ignore',
-  'settings.suppress.hint': 'After one suggestion goes unused, only tails keep arriving; rewrites stay off until one is accepted.',
+  'settings.reasoning.hint': 'Higher thinking may be more accurate, and is also slower and dearer',
+  'settings.ignoreLimit': 'Ignore limit',
+  'settings.ignoreLimit.off': 'Off',
+  'settings.ignoreLimit.one': '1 ignore',
+  'settings.ignoreLimit.two': '2 ignores',
+  'settings.ignoreLimit.hint': 'Once that many suggestions are ignored in a row,\nwhole-draft rewrites pause and only tail completion remains; one acceptance restores them',
+  'settings.keys.accept': 'Accept',
+  'settings.keys.dismiss': 'Dismiss',
+  'settings.keys.manual': 'Manual',
+  'settings.keys.record': 'Record',
+  'settings.keys.recordHint': 'Click, then press the new shortcut',
+  'settings.keys.listening': 'Press a shortcut…',
+  'settings.keys.cancel': 'Cancel',
+  'settings.keys.needKey': 'Press one more key',
+  'settings.keys.unsafe': 'This key would swallow normal typing; add Ctrl / Alt / Meta, or use a key such as F1–F12',
+  'settings.keys.duplicate': 'Already used by “{name}”',
+  'settings.keys.warnTitle': 'Changing shortcuts is not recommended',
+  'settings.keys.warnBody': '“{key}” is not the default. A custom chord may collide with another shortcut or intercept normal typing; save it anyway?',
+  'settings.keys.warnConfirm': 'Save anyway',
+  'settings.keys.warnCancel': 'Cancel',
       'usage.today': 'Today',
       'usage.session': 'This Session',
       'usage.lifetime': 'Lifetime',
@@ -177,17 +207,18 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.loading': 'Loading…',
       'usage.failed': 'Load failed',
       'settings.next': 'Next message',
+      'settings.next.hint': 'Suggests your next turn once a turn ends',
       'settings.compose': 'Completion',
+      'settings.compose.hint': 'Completes the draft and tidies it while you type',
       'settings.mode': 'Mode',
       'settings.mode.auto': 'Automatic',
       'settings.mode.manual': 'Manual only',
-      'settings.debounce': 'Pause (ms)',
-      'settings.timeout': 'Timeout (ms)',
+      'settings.debounce': 'Pause',
+      'settings.timeout': 'Timeout',
       'settings.language': 'Language',
       'settings.language.auto': 'Follow system',
       'settings.learning': 'Acceptance feedback',
-      'settings.learningEmpty': 'no samples yet (Tab accepts, Esc dismisses)',
-      'settings.manualHint': 'Trigger manually: Ctrl+Shift+Space',
+      'settings.learningEmpty': 'no samples yet (accepting or ignoring both count)',
     }
 
     /**
@@ -654,6 +685,11 @@ const COVERED_DEBOUNCE_MS = 1200
       const mode = input?.mode === 'next' ? 'next' : 'compose'
       const now = Number.isFinite(input?.now) ? input.now : Date.now()
       const force = input?.force === true
+      // A manual ask is the user overriding an earlier decision: it is the only way
+      // back from "Esc closed this draft", so it skips the dismissal and the reuse
+      // gates. Everything that protects the Host (no session, backoff, a turn in
+      // flight, a too-short draft) still applies.
+      const explicit = input?.explicit === true
       // "||" not "??": an empty forDraft means "use whatever is in the composer now".
       const draftNow = mode === 'next' ? '' : (input?.forDraft || live.draft || '')
       // The attachments belong in the key: the same draft with a different picture is
@@ -673,7 +709,7 @@ const COVERED_DEBOUNCE_MS = 1200
       if (now < (input?.blockedUntil ?? 0)) return stop('G2')
 
       const served = input?.served ?? { key: '', at: 0 }
-      if (served.key === key && now - served.at < SERVED_TTL_MS) {
+      if (!explicit && served.key === key && now - served.at < SERVED_TTL_MS) {
         effects.push({ type: 'report', name: 'reuse', detail: 'store' })
         return stop('G3')
       }
@@ -708,7 +744,7 @@ const COVERED_DEBOUNCE_MS = 1200
       } else {
         if (live.running === true) return stop('G5a')
         if (draftNow.trim().length < MIN_DRAFT_CHARS) return stop('G5b')
-        if (input?.dismissed != null && input.dismissed === draftNow) return stop('G5c')
+        if (!explicit && input?.dismissed != null && input.dismissed === draftNow) return stop('G5c')
         const stored = input?.stored ?? null
         if (stored !== null && stored.phase === 'loading' && stored.request !== null && stored.request !== undefined && inFlightCovers(stored.request.draft, draftNow)) {
           effects.push({ type: 'report', name: 'reuse', detail: 'in-flight' })
@@ -772,14 +808,145 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     /**
+     * The three composer shortcuts, stored as canonical chords and shown verbatim in
+     * the settings panel. `Esc` (not `Escape`) because that is what the UI has always
+     * called it; the parser accepts both spellings.
+     */
+    const DEFAULT_KEYS = Object.freeze({ accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' })
+    const HOTKEY_MODIFIERS = Object.freeze(['Ctrl', 'Alt', 'Shift', 'Meta'])
+    /**
+     * Keys that never type text, so binding one without a modifier cannot break the
+     * composer. Any other key needs Ctrl/Alt/Meta: Shift alone still produces a
+     * character, which is exactly what must not be swallowed while typing.
+     */
+    const HOTKEY_BARE_KEYS = Object.freeze([
+      'Tab', 'Esc', 'Backspace', 'Delete', 'Insert',
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
+      'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+    ])
+    const KEY_ALIASES = Object.freeze({
+      escape: 'Esc', esc: 'Esc', tab: 'Tab', enter: 'Enter', return: 'Enter',
+      space: 'Space', spacebar: 'Space',
+      backspace: 'Backspace', delete: 'Delete', del: 'Delete', insert: 'Insert', ins: 'Insert',
+      up: 'ArrowUp', arrowup: 'ArrowUp', down: 'ArrowDown', arrowdown: 'ArrowDown',
+      left: 'ArrowLeft', arrowleft: 'ArrowLeft', right: 'ArrowRight', arrowright: 'ArrowRight',
+      home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown',
+    })
+
+    /** One non-modifier key, in the spelling the settings panel shows. */
+    function normalizeHotkeyKey(value) {
+      if (typeof value !== 'string') return null
+      if (value === ' ') return 'Space'
+      const raw = value.trim()
+      if (raw === '') return null
+      if (raw.length === 1) return /[a-z]/i.test(raw) ? raw.toUpperCase() : raw
+      const alias = KEY_ALIASES[raw.toLowerCase()]
+      if (alias !== undefined) return alias
+      if (/^f(?:[1-9]|1[0-2])$/i.test(raw)) return `F${raw.slice(1)}`
+      return null
+    }
+
+    /**
+     * A chord as { key, ctrl, alt, shift, meta }, or null when it is malformed.
+     * Exactly one non-modifier key is required: "Ctrl" alone is not a shortcut.
+     */
+    function parseHotkey(value) {
+      if (typeof value !== 'string') return null
+      const parts = value.split('+').map((part) => part.trim()).filter((part) => part !== '')
+      if (parts.length === 0) return null
+      const parsed = { key: '', ctrl: false, alt: false, shift: false, meta: false }
+      for (const part of parts) {
+        const modifier = HOTKEY_MODIFIERS.find((name) => name.toLowerCase() === part.toLowerCase())
+        if (modifier !== undefined) {
+          parsed[modifier.toLowerCase()] = true
+          continue
+        }
+        const key = normalizeHotkeyKey(part)
+        if (key === null || parsed.key !== '') return null
+        parsed.key = key
+      }
+      return parsed.key === '' ? null : parsed
+    }
+
+    /** Deterministic spelling: modifiers in Ctrl, Alt, Shift, Meta order. */
+    function formatHotkey(parsed) {
+      const parts = []
+      for (const name of HOTKEY_MODIFIERS) if (parsed[name.toLowerCase()] === true) parts.push(name)
+      parts.push(parsed.key)
+      return parts.join('+')
+    }
+
+    /** "ctrl + shift + space" -> "Ctrl+Shift+Space"; null when unusable. */
+    function normalizeHotkey(value) {
+      const parsed = parseHotkey(value)
+      return parsed === null ? null : formatHotkey(parsed)
+    }
+
+    /** The key a KeyboardEvent carries, normalised the same way as stored chords. */
+    function keyFromEvent(event) {
+      if (event === null || typeof event !== 'object') return null
+      if (typeof event.key !== 'string' || event.key === '') return null
+      return normalizeHotkeyKey(event.key)
+    }
+
+    /** The chord a keydown represents, or null for a modifier-only press. */
+    function hotkeyFromEvent(event) {
+      const key = keyFromEvent(event)
+      if (key === null) return null
+      return normalizeHotkey(formatHotkey({
+        key,
+        ctrl: event.ctrlKey === true,
+        alt: event.altKey === true,
+        shift: event.shiftKey === true,
+        meta: event.metaKey === true,
+      }))
+    }
+
+    /**
+     * Whether this keydown is the recorded chord. Modifiers must match exactly:
+     * a bare "Tab" binding must not fire on Shift+Tab, which belongs to the host.
+     */
+    function eventMatchesHotkey(event, value) {
+      const parsed = parseHotkey(value)
+      if (parsed === null || event === null || typeof event !== 'object') return false
+      if ((event.ctrlKey === true) !== parsed.ctrl) return false
+      if ((event.altKey === true) !== parsed.alt) return false
+      if ((event.shiftKey === true) !== parsed.shift) return false
+      if ((event.metaKey === true) !== parsed.meta) return false
+      const key = keyFromEvent(event)
+      return key !== null && key.toLowerCase() === parsed.key.toLowerCase()
+    }
+
+    /**
+     * Whether a chord can be saved without hijacking ordinary typing. A printable
+     * key, Space or Enter needs Ctrl/Alt/Meta; function and navigation keys do not.
+     */
+    function isSafeHotkey(value) {
+      const parsed = parseHotkey(value)
+      if (parsed === null) return false
+      const printable = Array.from(parsed.key).length === 1 || parsed.key === 'Space' || parsed.key === 'Enter'
+      if (printable) return parsed.ctrl || parsed.alt || parsed.meta
+      return HOTKEY_BARE_KEYS.includes(parsed.key)
+    }
+
+    /**
      * Tab accepts, but only the bare key: Shift+Tab, Alt+Tab and any Ctrl/Meta combo
      * belong to the host's focus navigation. Without an escape hatch a keyboard user
-     * would have to dismiss the suggestion to move focus at all.
+     * would have to dismiss the suggestion to move focus at all. Kept as the named
+     * default so the rule survives a configurable accept key.
      */
     function isAcceptKey(event) {
-      if (event === null || typeof event !== 'object') return false
-      if (event.key !== 'Tab') return false
-      return event.shiftKey !== true && event.altKey !== true && event.ctrlKey !== true && event.metaKey !== true
+      return eventMatchesHotkey(event, DEFAULT_KEYS.accept)
+    }
+
+    /**
+     * What a manual keypress asks for. An empty composer has nothing to continue,
+     * so the only useful question there is the next-message prediction; anything
+     * else is a completion. Pure, so the routing is testable without a DOM.
+     */
+    function manualAsk(draft) {
+      const text = typeof draft === 'string' ? draft : ''
+      return text.trim() === '' ? { mode: 'next', draft: '' } : { mode: 'compose', draft: text }
     }
 
     /** 1234 -> "1.2k", 1200000 -> "1.2M". Below 1000 stays exact. */
@@ -849,11 +1016,13 @@ const COVERED_DEBOUNCE_MS = 1200
       // arriving; the flag lives here because every paint path goes through it.
       let suppressRewrites = false
       // The streak lives here too: the ignore sites are spread across sibling hooks
-      // that share nothing but this store.
+      // that share nothing but this store. The limit is a setting now (off / 1 / 2);
+      // 0 means never, and the default is the measured single ignore.
       let allowSuppress = true
+      let ignoreLimit = IGNORE_STREAK_LIMIT
       let ignoredStreak = 0
       const recomputeSuppress = () => {
-        suppressRewrites = allowSuppress && ignoredStreak >= IGNORE_STREAK_LIMIT
+        suppressRewrites = allowSuppress && ignoreLimit > 0 && ignoredStreak >= ignoreLimit
       }
       // True while the current stream is buffered instead of painted: the mode only
       // arrives with the `start` frame, and half a rewrite on screen is worse than a
@@ -936,6 +1105,13 @@ const COVERED_DEBOUNCE_MS = 1200
           allowSuppress = flag !== false
           recomputeSuppress()
         },
+        /** Off (0), pause after one ignore (1), or after two (2). */
+        setIgnoreLimit: (limit) => {
+          const value = Number(limit)
+          ignoreLimit = value === 0 ? 0 : value >= 2 ? 2 : 1
+          allowSuppress = ignoreLimit > 0
+          recomputeSuppress()
+        },
         /** A suggestion was shown and thrown away. */
         noteIgnored: () => {
           ignoredStreak += 1
@@ -953,7 +1129,7 @@ const COVERED_DEBOUNCE_MS = 1200
           recomputeSuppress()
         },
         /** What the suppression rule is currently doing, for the dock-state beacon. */
-        suppressState: () => ({ on: suppressRewrites, streak: ignoredStreak, allow: allowSuppress }),
+        suppressState: () => ({ on: suppressRewrites, streak: ignoredStreak, allow: allowSuppress, limit: ignoreLimit }),
         /** True once, if the last finished stream was withheld on purpose. */
         takeSuppressed: () => {
           const was = lastSuppressed
@@ -1187,7 +1363,12 @@ const COVERED_DEBOUNCE_MS = 1200
       timeoutMs: 20000,
       modelRoute: null,   // { provider, model } or null: follow the session
       reasoning: 'off',   // 'off' | 'low' | 'high' | 'max'
-      suppressRewrites: true, // pause rewrites after IGNORE_STREAK_LIMIT ignores
+      // Whole-draft rewrites pause after this many ignored suggestions in a row.
+      // 0 (off) | 1 (measured default) | 2.
+      ignoreLimit: 1,
+      // Accept, dismiss and manual chords. Defaults are the documented contract;
+      // a custom value is accepted but warned about (see dock.js).
+      keys: DEFAULT_KEYS,
     })
 
     /** Coerce anything we find in storage into a usable configuration. */
@@ -1209,8 +1390,36 @@ const COVERED_DEBOUNCE_MS = 1200
         timeoutMs: clamp(source.timeoutMs, 3000, 60000, DEFAULT_CONFIG.timeoutMs),
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
-        suppressRewrites: source.suppressRewrites !== false,
+        ignoreLimit: normalizeIgnoreLimit(source),
+        keys: normalizeKeys(source.keys),
       }
+    }
+
+    /**
+     * Off, one ignore or two. Older builds stored a boolean `suppressRewrites`;
+     * `false` migrates to off and everything else to the measured default of one.
+     */
+    function normalizeIgnoreLimit(source) {
+      const raw = source?.ignoreLimit
+      if (raw !== undefined && raw !== null && raw !== '') {
+        const value = Number(raw)
+        if (Number.isFinite(value)) return value <= 0 ? 0 : value >= 2 ? 2 : 1
+      }
+      return source?.suppressRewrites === false ? 0 : 1
+    }
+
+    /**
+     * Three chords, each falling back to its default on its own. A hand-edited or
+     * half-written record must not take the whole keyboard configuration down.
+     */
+    function normalizeKeys(raw) {
+      const source = raw !== null && typeof raw === 'object' ? raw : {}
+      const pick = (field) => {
+        const chord = normalizeHotkey(source[field])
+        // A chord that would swallow ordinary typing is not a preference: fall back.
+        return chord !== null && isSafeHotkey(chord) ? chord : DEFAULT_KEYS[field]
+      }
+      return { accept: pick('accept'), dismiss: pick('dismiss'), manual: pick('manual') }
     }
 
     /**
@@ -1407,7 +1616,12 @@ const COVERED_DEBOUNCE_MS = 1200
         getSnapshot: store.getSnapshot,
         subscribe: store.subscribe,
         set: (patch) => {
-          const next = normalizeConfig({ ...store.getSnapshot(), ...patch })
+          const current = store.getSnapshot()
+          // Keys are one object: a patch naming one chord must not reset the other two.
+          const merged = patch !== null && typeof patch === 'object' && patch.keys !== undefined
+            ? { ...patch, keys: { ...current.keys, ...patch.keys } }
+            : patch
+          const next = normalizeConfig({ ...current, ...merged })
           try {
             window.localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
           } catch {
@@ -2353,6 +2567,9 @@ const COVERED_DEBOUNCE_MS = 1200
        */
       function renderStatusChip(input) {
         const { t, hintKey, statusText, failureText, position, running, chipStyle } = input
+        const acceptKey = typeof input.acceptKey === 'string' ? input.acceptKey : DEFAULT_KEYS.accept
+        // The label names the key that is actually bound, not the factory default.
+        const hintFor = (key) => t(key).replace('{key}', () => acceptKey)
         const kind = statusChipKind({ pending: input.pendingAny, failure: failureText, empty: input.emptyReady === true, undo: input.undoReady === true, suggestion: statusText })
         if (kind === 'pending') {
           return h('span', {
@@ -2389,15 +2606,15 @@ const COVERED_DEBOUNCE_MS = 1200
           return h('button', {
             type: 'button',
             'data-composer-quill': 'dock-suggestion',
-            title: t(hintKey),
+            title: hintFor(hintKey),
             onClick: () => input.onAccept(),
             style: { ...chipStyle, cursor: 'pointer' },
-          }, `${t(hintKey)}：${statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText}${position}`)
+          }, `${hintFor(hintKey)}：${statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText}${position}`)
         }
         return h('span', {
           'data-composer-quill': 'dock-hint',
           style: { ...chipStyle, borderStyle: 'none', color: 'var(--dsw-alias-label-tertiary, #8a8f98)', opacity: 0.75 },
-        }, t(running ? 'hint.busy' : 'hint.keys'))
+        }, running ? t('hint.busy') : (input.keysHint ?? t('hint.keys')))
       }
 
     /** The dock's booking, kept in a ref: it drives effects, not layout. */
@@ -2720,6 +2937,10 @@ const COVERED_DEBOUNCE_MS = 1200
      */
     function useComposerKeys(input) {
       const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
+      const keys = input.keys ?? DEFAULT_KEYS
+      const acceptKey = keys.accept ?? DEFAULT_KEYS.accept
+      const dismissKey = keys.dismiss ?? DEFAULT_KEYS.dismiss
+      const manualKey = keys.manual ?? DEFAULT_KEYS.manual
     // Shortcuts and edit events, restricted to the composer.
     React.useEffect(() => {
       const inEditor = (node) => {
@@ -2739,20 +2960,26 @@ const COVERED_DEBOUNCE_MS = 1200
       const onKeyDown = (event) => {
         if (event.defaultPrevented || composing.current || event.isComposing || event.keyCode === 229) return
         if (!inEditor(document.activeElement)) return
-        // Manual trigger: works even when automatic suggestions are off.
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.code === 'Space' || event.key === ' ')) {
+        // Manual trigger: works even when automatic suggestions are off, and is the
+        // only way back after Esc closed this draft (the request is explicit).
+        if (eventMatchesHotkey(event, manualKey)) {
           const live = latest.current
-          if (!live.enabled || live.sessionId === null || live.draft.trim().length < MIN_DRAFT_CHARS) return
+          if (!live.enabled || live.sessionId === null) return
           event.preventDefault()
           event.stopPropagation()
-          // Claim this draft: leaving it null lets the 700 ms safety net
-          // cancel and restart the request we just started.
-          lastRequested.current = requestSignature(live.draft, live.attachmentKey)
-          request('compose', live.draft)
+          const ask = manualAsk(live.draft)
+          if (ask.mode === 'compose') {
+            // Claim this draft: leaving it null lets the 700 ms safety net
+            // cancel and restart the request we just started.
+            lastRequested.current = requestSignature(live.draft, live.attachmentKey)
+          }
+          // force: the ask overrides dedupe and a stored answer; explicit: it also
+          // overrides the Esc dismissal for this exact draft.
+          request(ask.mode, ask.draft, true, 0, true)
           return
         }
         if (event.key === 'Enter') { dismissAll(); return }
-        if (event.key === 'Escape') {
+        if (eventMatchesHotkey(event, dismissKey)) {
           const residue = typeof document.querySelector === 'function'
             && document.querySelector('[data-composer-quill="layer"]') !== null
           const phase = typeof ghost.getSnapshot === 'function' ? ghost.getSnapshot().phase : 'idle'
@@ -2765,7 +2992,7 @@ const COVERED_DEBOUNCE_MS = 1200
           return
         }
         if (!visible) return
-        if (isAcceptKey(event)) {
+        if (eventMatchesHotkey(event, acceptKey)) {
           if (acceptRef.current(true)) {
             event.preventDefault()
             event.stopPropagation()
@@ -2787,7 +3014,7 @@ const COVERED_DEBOUNCE_MS = 1200
         window.removeEventListener('compositionend', onCompositionEnd, true)
         window.removeEventListener('keydown', onKeyDown, true)
       }
-    }, [visible, nextActive, items.length, ghost, ghostLayer, dismissAll])
+    }, [visible, nextActive, items.length, ghost, ghostLayer, dismissAll, acceptKey, dismissKey, manualKey])
     }
 
     /**
@@ -2984,7 +3211,7 @@ const COVERED_DEBOUNCE_MS = 1200
       /** The draft a scheduled request is about to ask for, and until when. */
       const claim = React.useRef({ key: '', until: 0 })
 
-      const request = React.useCallback((mode, forDraft, force = false, delayOverride = null) => {
+      const request = React.useCallback((mode, forDraft, force = false, delayOverride = null, explicit = false) => {
         stopTimer()
         // Claim the draft now, not when the call actually starts: the safety net polls
         // on its own clock and must see the pending request even before it fires.
@@ -3003,6 +3230,7 @@ const COVERED_DEBOUNCE_MS = 1200
             mode,
             forDraft,
             force,
+            explicit,
             now,
             live: {
               enabled: live.enabled,
@@ -3417,11 +3645,11 @@ const COVERED_DEBOUNCE_MS = 1200
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '')
       const ghostLayer = layer.current
       const { history, historyRef, bumpHistoryEpoch } = useComposerHistory(sessionId)
-      // The switch is a preference; the streak is the store's own count.
-      const suppressRewritesOn = settings.suppressRewrites !== false
+      // The ignore limit is a preference; the streak is the store's own count.
+      const ignoreLimit = settings.ignoreLimit ?? 1
       React.useEffect(() => {
-        ghost.setSuppressRewrites?.(suppressRewritesOn)
-      }, [ghost, suppressRewritesOn])
+        ghost.setIgnoreLimit?.(ignoreLimit)
+      }, [ghost, ignoreLimit])
 
       useMountBeacon({ beaconSent, sessionId, session, report, running, draft, props, inputActions, input })
 
@@ -3749,6 +3977,7 @@ const COVERED_DEBOUNCE_MS = 1200
       useComposerKeys({
         visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef,
         composing, latest, lastRequested, request, sendDock,
+        keys: settings.keys ?? DEFAULT_KEYS,
       })
 
       // A permanently visible row: a proposal, a pending note, or the key hints.
@@ -3813,6 +4042,12 @@ const COVERED_DEBOUNCE_MS = 1200
       const position = nextActive && items.length > 1
         ? ` · ${t('hint.position').replace('{index}', String(state.index + 1)).replace('{total}', String(items.length))}`
         : ''
+      // The idle hint names the chords actually in force, not the factory defaults.
+      const activeKeys = settings.keys ?? DEFAULT_KEYS
+      const keysHint = t('hint.keys')
+        .replace('{accept}', () => activeKeys.accept)
+        .replace('{dismiss}', () => activeKeys.dismiss)
+        .replace('{manual}', () => activeKeys.manual)
       const chipStyle = {
         display: 'inline-flex',
         alignItems: 'center',
@@ -3840,7 +4075,7 @@ const COVERED_DEBOUNCE_MS = 1200
             padding: '0 2px 4px',
             minHeight: '22px',
           },
-        }, renderStatusChip({ t, hintKey, statusText, failureText, position, running, chipStyle, pendingAny, onAccept: () => acceptRef.current(true), onUndo: () => undo(), onRetry: () => retry(), undoReady: undoOffer !== null, emptyReady: showEmpty })),
+        }, renderStatusChip({ t, hintKey, statusText, failureText, position, running, chipStyle, pendingAny, acceptKey: activeKeys.accept, keysHint, onAccept: () => acceptRef.current(true), onUndo: () => undo(), onRetry: () => retry(), undoReady: undoOffer !== null, emptyReady: showEmpty })),
         h('span', {
           role: 'status',
           'aria-live': 'polite',
@@ -3945,15 +4180,17 @@ const COVERED_DEBOUNCE_MS = 1200
       const config = props.config ?? defaultConfig()
       // GhostSettingsRow defines these inside its own body; this component renders
       // before it, so it carries its own copies rather than reaching across.
-      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '17px' }
+      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
       const fieldStyle = {
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--dsw-alias-bg-overlay)',
         color: 'var(--dsw-alias-label-primary)',
         border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: '6px',
-        padding: '4px 8px',
-        fontSize: '13px',
-        lineHeight: '20px',
+        height: '28px',
+        padding: '0 8px',
+        boxSizing: 'border-box',
+        fontSize: '12px',
+        lineHeight: '18px',
       }
       const [providers, setProviders] = React.useState(null)
       const [failed, setFailed] = React.useState(false)
@@ -3984,10 +4221,10 @@ const COVERED_DEBOUNCE_MS = 1200
           ? t('settings.model.loading')
           : providers.length === 0
             ? t('settings.model.empty')
-            : t('settings.model.hint')
+            : ''
       const disabled = providers === null || (providers.length === 0 && !failed)
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+      return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', width: '100%' } },
         h('select', {
           'data-composer-quill': 'settings-model',
           'aria-label': t('settings.model'),
@@ -4005,10 +4242,191 @@ const COVERED_DEBOUNCE_MS = 1200
             setValue(route)
             config.set({ modelRoute: route })
           },
-          style: { ...fieldStyle, width: '260px' },
+          style: { ...fieldStyle, width: '100%' },
         }, options),
-        h('div', { style: hintStyle }, hint),
+        hint === '' ? null : h('div', { style: { ...hintStyle, width: '100%', textAlign: 'left' } }, hint),
       )
+    }
+
+    const KEY_FIELDS = ['accept', 'dismiss', 'manual']
+
+    /**
+     * One shortcut row: the current chord is itself the button. Clicking it starts
+     * recording, the next complete chord is captured, and anything that is not the
+     * default goes through the warning dialog instead of being saved silently.
+     */
+    function KeyRecorder(props) {
+      const { t, config, field, value, keys, onWarn } = props
+      const [recording, setRecording] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const buttonRef = React.useRef(null)
+      const label = t(`settings.keys.${field}`)
+
+      React.useEffect(() => {
+        if (!recording) return undefined
+        const onKeyDown = (event) => {
+          // Recording owns the keyboard: the host must not act on the chord we are
+          // about to store (Escape closing the panel, Tab moving focus, and so on).
+          event.preventDefault()
+          event.stopPropagation()
+          // A modifier alone is not a chord: wait for the key it modifies.
+          if (/^(Control|Shift|Alt|Meta)$/.test(event.key)) return
+          const chord = hotkeyFromEvent(event)
+          if (chord === null) {
+            setError(t('settings.keys.needKey'))
+            return
+          }
+          if (!isSafeHotkey(chord)) {
+            setError(t('settings.keys.unsafe'))
+            return
+          }
+          const clash = KEY_FIELDS.find((name) => name !== field && keys[name] === chord)
+          if (clash !== undefined) {
+            setError(t('settings.keys.duplicate').replace('{name}', () => t(`settings.keys.${clash}`)))
+            return
+          }
+          setRecording(false)
+          setError('')
+          if (chord === value) return
+          // Returning to the default is the recommended direction: no warning.
+          if (chord === DEFAULT_KEYS[field]) {
+            config.set({ keys: { ...keys, [field]: chord } })
+            return
+          }
+          onWarn(field, chord)
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [recording, value, keys, field, config, onWarn, t])
+
+      const start = () => {
+        setError('')
+        setRecording(true)
+        // Focus stays on the button so the captured keydown has one obvious target.
+        if (buttonRef.current !== null && typeof buttonRef.current.focus === 'function') buttonRef.current.focus()
+      }
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', width: '100%' } },
+        h('button', {
+          ref: buttonRef,
+          type: 'button',
+          'data-composer-quill': `settings-key-${field}`,
+          'aria-label': `${label}：${recording ? t('settings.keys.listening') : value}`,
+          title: recording ? t('settings.keys.listening') : t('settings.keys.recordHint'),
+          onClick: () => {
+            if (recording) {
+              setRecording(false)
+              setError('')
+              return
+            }
+            start()
+          },
+          style: {
+            width: '100%',
+            height: '28px',
+            padding: '0 8px',
+            boxSizing: 'border-box',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            borderRadius: '6px',
+            border: `1px solid ${recording ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'}`,
+            background: 'var(--dsw-alias-bg-overlay)',
+            color: 'var(--dsw-alias-label-primary)',
+            font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
+            cursor: 'pointer',
+            textAlign: 'left',
+          },
+        },
+          h('span', {
+            style: { fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace)', fontSize: '12px' },
+          }, recording ? t('settings.keys.listening') : value),
+          h('span', {
+            style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', whiteSpace: 'nowrap' },
+          }, recording ? t('settings.keys.cancel') : t('settings.keys.record'))),
+        error === ''
+          ? null
+          : h('div', { style: { width: '100%', color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', textAlign: 'left' } }, error))
+    }
+
+    /**
+     * A one-shot warning before a non-default shortcut is saved. It lives for the
+     * length of the decision instead of sitting in the panel as permanent copy.
+     */
+    function KeyWarningDialog(props) {
+      const { t, chord, onCancel, onConfirm } = props
+      React.useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          onCancel()
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [onCancel])
+      const buttonStyle = (primary) => ({
+        height: '28px',
+        padding: '0 12px',
+        borderRadius: '6px',
+        border: primary ? '1px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l2)',
+        background: primary ? 'var(--dsw-alias-brand-primary)' : 'transparent',
+        color: primary ? 'var(--dsw-alias-bg-overlay, #fff)' : 'var(--dsw-alias-label-secondary)',
+        font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
+        cursor: 'pointer',
+      })
+      return h('div', {
+        role: 'presentation',
+        style: {
+          position: 'fixed',
+          inset: 0,
+          zIndex: 2147483000,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'rgba(0, 0, 0, 0.32)',
+        },
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onCancel() },
+      },
+        h('div', {
+          role: 'alertdialog',
+          'aria-modal': 'true',
+          'aria-label': t('settings.keys.warnTitle'),
+          'data-composer-quill': 'key-warning',
+          style: {
+            width: '340px',
+            maxWidth: 'calc(100vw - 48px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            padding: '16px',
+            borderRadius: '10px',
+            border: '1px solid var(--dsw-alias-border-l2)',
+            background: 'var(--dsw-alias-bg-overlay, #fff)',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.18)',
+          },
+        },
+          h('div', {
+            style: { fontSize: '14px', lineHeight: '20px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+          }, t('settings.keys.warnTitle')),
+          h('div', {
+            style: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' },
+          }, t('settings.keys.warnBody').replace('{key}', () => chord)),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '2px' } },
+            h('button', {
+              type: 'button',
+              'data-composer-quill': 'key-warning-cancel',
+              autoFocus: true,
+              onClick: onCancel,
+              style: buttonStyle(false),
+            }, t('settings.keys.warnCancel')),
+            h('button', {
+              type: 'button',
+              'data-composer-quill': 'key-warning-confirm',
+              onClick: onConfirm,
+              style: buttonStyle(true),
+            }, t('settings.keys.warnConfirm')))))
     }
 
     function GhostSettingsRow(props) {
@@ -4017,25 +4435,59 @@ const COVERED_DEBOUNCE_MS = 1200
       const settings = React.useSyncExternalStore(config.subscribe, config.getSnapshot)
       const nextEnabled = settings.nextEnabled === true
       const composeEnabled = settings.composeEnabled === true
-      const suppressRewritesOn = settings.suppressRewrites !== false
+      const ignoreLimit = settings.ignoreLimit ?? 1
+      const keys = settings.keys ?? DEFAULT_KEYS
+      const [pendingKey, setPendingKey] = React.useState(null)
+      const requestKeySave = React.useCallback((field, chord) => setPendingKey({ field, chord }), [])
+      const cancelKeySave = React.useCallback(() => setPendingKey(null), [])
+      const confirmKeySave = React.useCallback(() => {
+        if (pendingKey === null) return
+        config.set({ keys: { ...keys, [pendingKey.field]: pendingKey.chord } })
+        setPendingKey(null)
+      }, [config, keys, pendingKey])
 
-      // One visual language: a quiet label on the left, the control on the right.
-      const labelStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: '18px' }
-      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '17px' }
-      const sectionStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', letterSpacing: '0.04em', padding: '12px 0 4px' }
+      // One visual language: a quiet label left, one fixed-width control column
+      // right. Every field shares that width, so the right edges line up.
+      const labelStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '13px', lineHeight: '20px' }
+      const hintStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
+      const sectionStyle = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px', letterSpacing: '0.02em', padding: '16px 0 2px' }
       const fieldStyle = {
         height: '28px',
+        width: '100%',
         padding: '0 8px',
+        boxSizing: 'border-box',
         borderRadius: '6px',
         border: '1px solid var(--dsw-alias-border-l2)',
         background: 'var(--dsw-alias-bg-overlay)',
         color: 'var(--dsw-alias-label-primary)',
         font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)',
       }
+      const gridStyle = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 260px', alignItems: 'center', columnGap: '16px', minHeight: '34px', padding: '2px 0' }
+      const controlStyle = { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', width: '260px', boxSizing: 'border-box' }
       const section = (text) => h('div', { style: sectionStyle }, text)
-      const row = (label, control) => h('div', {
-        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', minHeight: '32px' },
-      }, h('span', { style: labelStyle }, label), control)
+      /** Label left, control right, optional explanation under the control. */
+      const row = (label, control, hint) => {
+        const hasHint = !(hint === undefined || hint === null || hint === '')
+        return h('div', { style: gridStyle },
+          h('span', {
+            // With a hint the right cell is taller than the control: keep the label
+            // level with the control itself instead of centring against the hint.
+            style: hasHint ? { ...labelStyle, alignSelf: 'start', paddingTop: '4px' } : labelStyle,
+          }, label),
+          h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', width: '260px', boxSizing: 'border-box' } },
+            h('div', { style: { ...controlStyle, width: '100%' } }, control),
+            hasHint
+              ? h('div', {
+                style: { ...hintStyle, width: '100%', textAlign: 'left', whiteSpace: 'pre-line' },
+              }, hint)
+              : null))
+      }
+      /** Label and its explanation on the left, control right. */
+      const rowWithHint = (label, hint, control) => h('div', { style: gridStyle },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 } },
+          h('span', { style: labelStyle }, label),
+          h('div', { style: hintStyle }, hint)),
+        h('div', { style: controlStyle }, control))
       const switchButton = (on, label, onToggle, key) => h('button', {
         type: 'button',
         role: 'switch',
@@ -4055,105 +4507,123 @@ const COVERED_DEBOUNCE_MS = 1200
           display: 'flex',
           alignItems: 'center',
           justifyContent: on ? 'flex-end' : 'flex-start',
-          background: on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)',
+          background: on ? 'var(--dsw-alias-brand-primary, #4d6bfe)' : 'var(--dsw-alias-border-l2, #d0d3d9)',
           transition: 'background 120ms ease',
         },
       }, h('span', {
-        style: { width: '16px', height: '16px', borderRadius: '50%', background: 'var(--dsw-alias-bg-overlay)' },
+        style: { width: '16px', height: '16px', borderRadius: '50%', background: 'var(--dsw-alias-bg-overlay, #fff)' },
       }))
+      const numberField = (key, label, value, min, max, step, onValue) => h('div', {
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', width: '100%' },
+      },
+        h('input', {
+          'data-composer-quill': key,
+          'aria-label': label,
+          type: 'number',
+          min,
+          max,
+          step,
+          value,
+          onChange: (event) => onValue(Number(event.target.value)),
+          style: { ...fieldStyle, width: '96px' },
+        }),
+        h('span', { style: { ...hintStyle, whiteSpace: 'nowrap' } }, 'ms'))
 
       const learning = learningSummary()
       const learningText = learning.shown === 0
         ? t('settings.learningEmpty')
         : `${learning.accepted}/${learning.shown}（${Math.round((learning.rate ?? 0) * 100)}%）`
 
-      return h('div', {
-        'data-composer-quill': 'settings-row',
-        style: { display: 'flex', flexDirection: 'column', maxWidth: '520px', padding: '4px 0 8px' },
-      },
-        h('div', { style: { color: 'var(--dsw-alias-label-primary)', fontSize: '14px', lineHeight: '20px' } }, t('settings.title')),
-        h('div', { style: { ...labelStyle, marginTop: '2px' } }, t('settings.description')),
-
-        section(t('settings.section.capability')),
-        row(t('settings.next'), switchButton(nextEnabled, t('settings.next'), () => config.set({ nextEnabled: !nextEnabled }), 'settings-next')),
-        row(t('settings.compose'), switchButton(composeEnabled, t('settings.compose'), () => config.set({ composeEnabled: !composeEnabled }), 'settings-compose')),
-
-        section(t('settings.section.behaviour')),
-        row(t('settings.mode'), h('select', {
-          'data-composer-quill': 'settings-mode',
-          'aria-label': t('settings.mode'),
-          value: settings.mode,
-          onChange: (event) => config.set({ mode: event.target.value }),
-          style: { ...fieldStyle, width: '132px' },
+      return h(React.Fragment, null,
+        h('div', {
+          'data-composer-quill': 'settings-row',
+          style: { display: 'flex', flexDirection: 'column', maxWidth: '520px', padding: '4px 0 8px' },
         },
-          h('option', { value: 'auto' }, t('settings.mode.auto')),
-          h('option', { value: 'manual' }, t('settings.mode.manual')))),
-        row(t('settings.suppress'), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          switchButton(suppressRewritesOn, t('settings.suppress'), () => config.set({ suppressRewrites: !suppressRewritesOn }), 'settings-suppress'),
-          h('div', { style: hintStyle }, t('settings.suppress.hint')))),
-        row(t('settings.language'), h('select', {
-          'data-composer-quill': 'settings-language',
-          'aria-label': t('settings.language'),
-          value: settings.language,
-          onChange: (event) => config.set({ language: event.target.value }),
-          style: { ...fieldStyle, width: '132px' },
-        },
-          h('option', { value: 'auto' }, `${t('settings.language.auto')}（${browserLocale() || 'zh'}）`),
-          h('option', { value: 'zh' }, '中文'),
-          h('option', { value: 'en' }, 'English'))),
+          h('div', {
+            style: { color: 'var(--dsw-alias-label-primary)', fontSize: '15px', lineHeight: '22px', fontWeight: 600 },
+          }, t('settings.title')),
 
-        section(t('settings.section.model')),
-        row(t('settings.model'), h(ModelPicker, { t, config })),
-        row(t('settings.reasoning'), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          h('select', {
+          section(t('settings.section.keys')),
+          row(t('settings.keys.accept'), h(KeyRecorder, { t, config, field: 'accept', value: keys.accept, keys, onWarn: requestKeySave })),
+          row(t('settings.keys.dismiss'), h(KeyRecorder, { t, config, field: 'dismiss', value: keys.dismiss, keys, onWarn: requestKeySave })),
+          row(t('settings.keys.manual'), h(KeyRecorder, { t, config, field: 'manual', value: keys.manual, keys, onWarn: requestKeySave })),
+
+          section(t('settings.section.capability')),
+          rowWithHint(t('settings.next'), t('settings.next.hint'),
+            switchButton(nextEnabled, t('settings.next'), () => config.set({ nextEnabled: !nextEnabled }), 'settings-next')),
+          rowWithHint(t('settings.compose'), t('settings.compose.hint'),
+            switchButton(composeEnabled, t('settings.compose'), () => config.set({ composeEnabled: !composeEnabled }), 'settings-compose')),
+
+          section(t('settings.section.behaviour')),
+          row(t('settings.mode'), h('select', {
+            'data-composer-quill': 'settings-mode',
+            'aria-label': t('settings.mode'),
+            value: settings.mode,
+            onChange: (event) => config.set({ mode: event.target.value }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'auto' }, t('settings.mode.auto')),
+            h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          row(t('settings.ignoreLimit'), h('select', {
+            'data-composer-quill': 'settings-ignore-limit',
+            'aria-label': t('settings.ignoreLimit'),
+            value: ignoreLimit,
+            onChange: (event) => config.set({ ignoreLimit: Number(event.target.value) }),
+            style: fieldStyle,
+          },
+            h('option', { value: 0 }, t('settings.ignoreLimit.off')),
+            h('option', { value: 1 }, t('settings.ignoreLimit.one')),
+            h('option', { value: 2 }, t('settings.ignoreLimit.two'))),
+            t('settings.ignoreLimit.hint')),
+          row(t('settings.language'), h('select', {
+            'data-composer-quill': 'settings-language',
+            'aria-label': t('settings.language'),
+            value: settings.language,
+            onChange: (event) => config.set({ language: event.target.value }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'auto' }, `${t('settings.language.auto')} (${browserLocale() || 'zh'})`),
+            h('option', { value: 'zh' }, '中文'),
+            h('option', { value: 'en' }, 'English'))),
+
+          section(t('settings.section.model')),
+          row(t('settings.model'), h(ModelPicker, { t, config })),
+          row(t('settings.reasoning'), h('select', {
             'data-composer-quill': 'settings-reasoning',
             'aria-label': t('settings.reasoning'),
             value: settings.reasoning,
             onChange: (event) => config.set({ reasoning: event.target.value }),
-            style: { ...fieldStyle, width: '260px' },
+            style: fieldStyle,
           },
             h('option', { value: 'off' }, t('settings.reasoning.off')),
             h('option', { value: 'low' }, t('settings.reasoning.low')),
             h('option', { value: 'high' }, t('settings.reasoning.high')),
             h('option', { value: 'max' }, t('settings.reasoning.max'))),
-          h('div', { style: hintStyle }, t('settings.reasoning.hint')))),
+            t('settings.reasoning.hint')),
 
-        section(t('settings.section.pace')),
-        row(t('settings.debounce'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-debounce',
-            'aria-label': t('settings.debounce'),
-            type: 'number',
-            min: 80,
-            max: 2000,
-            step: 50,
-            value: settings.debounceMs,
-            onChange: (event) => config.set({ debounceMs: Number(event.target.value) }),
-            style: { ...fieldStyle, width: '84px' },
-          }),
-          h('span', { style: hintStyle }, 'ms'))),
-        row(t('settings.timeout'), h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-          h('input', {
-            'data-composer-quill': 'settings-timeout',
-            'aria-label': t('settings.timeout'),
-            type: 'number',
-            min: 3000,
-            max: 60000,
-            step: 1000,
-            value: settings.timeoutMs,
-            onChange: (event) => config.set({ timeoutMs: Number(event.target.value) }),
-            style: { ...fieldStyle, width: '96px' },
-          }),
-          h('span', { style: hintStyle }, 'ms'))),
+          section(t('settings.section.pace')),
+          row(t('settings.debounce'), numberField(
+            'settings-debounce', t('settings.debounce'), settings.debounceMs, 80, 2000, 50,
+            (next) => config.set({ debounceMs: next }))),
+          row(t('settings.timeout'), numberField(
+            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
+            (next) => config.set({ timeoutMs: next }))),
 
-        section(t('settings.section.keys')),
-        h('div', { style: hintStyle }, t('settings.manualHint')),
+          section(t('settings.section.usage')),
+          h(UsagePanel, { t, sessionId: props.sessionId }),
 
-        section(t('settings.section.usage')),
-      h(UsagePanel, { t, sessionId: props.sessionId }),
-
-      section(t('settings.section.learning')),
-        h('div', { style: hintStyle }, `${t('settings.learning')}：${learningText}`))
+          section(t('settings.section.learning')),
+          row(t('settings.learning'), h('span', {
+            style: { ...labelStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+          }, learningText))),
+        pendingKey === null
+          ? null
+          : h(KeyWarningDialog, {
+            t,
+            chord: pendingKey.chord,
+            onCancel: cancelKeySave,
+            onConfirm: confirmKeySave,
+          }))
     }
 
     
@@ -4257,6 +4727,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch } }
+    return { inject, apply, __test: { attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })

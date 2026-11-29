@@ -1,6 +1,6 @@
 # 续笔 · dsh-composer-quill
 
-Ghost-text completion for the DSH composer: a few "next sentences" when a turn ends, the rest of your sentence as you pause. `Tab` accepts, `Esc` dismisses; sending stays your call. [中文](README.md)
+Ghost-text completion for the DSH composer: a few "next sentences" when a turn ends, the rest of your sentence as you pause. By default `Tab` accepts and `Esc` dismisses; sending stays your call. [中文](README.md)
 
 ![Demo: an empty composer offers the next sentence; typing draws the tail in grey; Tab accepts](docs/assets/demo.gif)
 
@@ -38,7 +38,7 @@ Three cost a model call, usually one: completion asks again when the first answe
 
 None of it interrupts you:
 
-- after `Esc`, the same draft does not bring the suggestion back
+- after `Esc`, the same draft does not bring the suggestion back automatically; press the manual shortcut to reopen it
 - a request in flight does not blank the screen; the previous suggestion stays, marked `· writing…`
 - IME composition is never interrupted, and is not treated as a draft
 
@@ -48,10 +48,12 @@ None of it interrupts you:
 | --- | --- |
 | `Tab` | Take the current suggestion |
 | `←` `→` | Cycle candidates, when a next-message prediction has several |
-| `Esc` | Dismiss; the same draft will not bring it back |
-| `Ctrl+Shift+Space` | Ask for one now; the only entry point in manual mode |
+| `Esc` | Dismiss; the same draft will not bring it back automatically |
+| `Ctrl+Shift+Space` | Ask for one now: the next message on an empty composer, completion with a draft; also reopens what `Esc` closed |
 
-While a suggestion is showing, `Tab` belongs to it. To move focus, press `Esc` first and `Tab` returns to the Host; `Enter` is unaffected.
+All three can be re-recorded in **Settings → Quill → Keyboard**. While a suggestion is showing, `Tab` belongs to it; to move focus, press `Esc` first and `Tab` returns to the Host; `Enter` is unaffected.
+
+> **Changing these shortcuts is not recommended.** The default `Tab` / `Esc` / `Ctrl+Shift+Space` do not collide with the Host or with input methods; another chord may swallow ordinary typing or clash with an existing shortcut. If you do change one, the settings panel records the new chord and asks for confirmation in a dialog before saving.
 
 ## Install
 
@@ -72,20 +74,24 @@ For running from source, checking which build is live, and making edits take eff
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Next message | on | Candidates while the composer is empty |
-| Completion | on | Complete while typing, and tidy the draft on the way |
-| Mode | automatic | In manual mode, requests only happen on `Ctrl+Shift+Space` |
+| Keyboard: accept / dismiss / manual | `Tab` / `Esc` / `Ctrl+Shift+Space` | Recordable; a non-default chord asks for confirmation before saving |
+| Next message | on | Suggests your next turn once a turn ends |
+| Completion | on | Completes the draft and tidies it while you type |
+| Mode | automatic | In manual mode, requests only happen on the manual shortcut |
+| Ignore limit | 1 ignore | After that many ignored suggestions in a row, whole-draft rewrites pause and only tail completion remains; one acceptance restores them. Off / 1 / 2 |
 | Language | follow system | Once set, it is enforced; a draft in another language is rewritten wholesale |
 | Pause | 120 ms | How long typing stops before a request, 80–2000 |
 | Timeout | 20000 ms | Per-request ceiling, 3000–60000 |
-| Model | follow the session | Which model writes the suggestions; the list comes from the routes DSH already has, and picking one does not change the session |
-| Thinking | off | How hard to think; higher is slower and dearer, and may help a tangled rewrite |
+| Model used by the plugin | follow the session | Which model writes the suggestions; the list comes from the routes DSH already has, and picking one does not change the session |
+| Thinking | off | Higher thinking may be more accurate, and is also slower and dearer; **raising it is not recommended** |
 
 Next message and completion are independent switches; turn one off to keep only the other.
 
+**Why not raise thinking**: completion is a short-text, low-latency job. Deep thinking buys little there while making every suggestion slower and dearer; only a genuinely tangled whole-draft rewrite might benefit.
+
 **Usage**: the panel shows today's and lifetime call counts, input and output tokens, and a cost converted to CNY, with a reset for the lifetime totals. Amounts are booked at the peak or off-peak price in force *when the call happened* (peak is UTC weekdays 01:00–04:00 and 06:00–10:00). The ledger is `<profile>/composer-quill-usage.json`, numbers only.
 
-**Acceptance feedback**: taking with `Tab`, dismissing with `Esc`, and sending without either are all counted, and reorder the next-message candidates.
+**Acceptance feedback**: accepting, dismissing, and sending without either are all counted, and reorder the next-message candidates.
 
 Settings live in the browser's `localStorage`; nothing is sent anywhere.
 
@@ -112,9 +118,9 @@ Details in [Architecture](docs/ARCHITECTURE.md) and [Protocol](docs/PROTOCOL.md)
 
 ## Tests
 
-197 unit checks and 76 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
+208 unit checks and 76 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
 ```bash
-npm test                          # 197 offline unit checks (including client.js freshness)
+npm test                          # 208 offline unit checks (including client.js freshness)
 npm run test:ui                   # 64 browser scenarios (bundled simulator)
 npm test -- --filter=transcript   # run one behaviour
 npm test -- --list                # list every case
