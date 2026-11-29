@@ -73,6 +73,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: dev/requirements.txt
       # The simulator bundle is a build artifact and is not committed; rebuild it from
       # client.js before running the scenarios, or the suite tests yesterday's code.
       # The harness has its own package.json (react, react-dom, esbuild) — this job kept

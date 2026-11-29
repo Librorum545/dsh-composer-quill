@@ -15,7 +15,7 @@
 - 历史读取的退避阶梯第一次有了会失败的证据：宿主还没载入会话时 `/composer-quill/history` 答 409，客户端按 1s / 4s / 12s 重试三轮后放弃（`historyRetryDelay`）。新场景 S69 让第一次读拿 409，断言第二次读真的把**这个会话**的历史交到输入框（`historySession` 必须等于当前会话、条数 ≥ 1）——把梯度改空或让读取不重试，这条立刻红。
 - 用 → 循环候选现在算一次「已经决定的状态」：`decisionKey` 里补了候选序号，否则 Ctrl+Shift+Space 手动弹出候选、按 → 之后屏幕上换了内容，日志里却还是同一行。新场景 S70 钉住「状态行数增加且 index 变成 1」。顺带把「历史落地」也编进 `decisionKey`（据 `history.sessionId` 与条数）：一个刚读完的历史和一个读失败的历史，以前在日志里长得一模一样。
 - 发布工作流补了两道结构性护栏：`concurrency: publish-${{ github.ref }}` 且 `cancel-in-progress: false`（正在跑的发布会把下一次排队，而不是被它顶掉——npm 那边的写入不会回滚，被取消的那次只会留下一个「已取消」）；发布 job 挂在 `environment: npm-publish` 下（今天没有任何规则，只是先有名字与链接，将来要加「需要人工批准」时不用再改文件）。
-- CI 有了缓存：两个 job 的 `setup-node` 都带 `cache: npm` 与 `cache-dependency-path`（根目录与 `dev/harness/` 两份 lockfile，否则模拟器的依赖变更会被旧缓存盖住）；Chromium 单独用 `actions/cache` 缓存 `~/.cache/ms-playwright`，key 是 `dev/requirements.txt` 的哈希——playwright 版本钉住即浏览器版本钉住，装 apt 依赖那步仍然每次跑。
+- CI 有了缓存：两个 job 的 `setup-node` 都带 `cache: npm` 与 `cache-dependency-path`（根目录与 `dev/harness/` 两份 lockfile，否则模拟器的依赖变更会被旧缓存盖住）；`setup-python` 带 `cache: pip`；Chromium 单独用 `actions/cache` 缓存 `~/.cache/ms-playwright`，key 是 `dev/requirements.txt` 的哈希——playwright 版本钉住即浏览器版本钉住。实测两次连续运行：冷的那次日志里有 23 行 Chromium 下载进度（`Downloading Chromium 130.0.6723.31`），热的那次**一行都没有**，说明浏览器确实来自缓存；但这一步的墙钟时间没变好（32s → 37s），因为 `pip install` 与 `--with-deps` 的 apt 依赖每次都跑，下载只占其中二十来秒。保留缓存是为了省那 120 MB 下载与 CDN 抖动的风险，不是为了缩短这一行的时间。
 - 新增六条检查，直接读两个工作流文件断言这些护栏（发布不被取消、部署环境有名有链接、发布用的 npm 是版本号不是 `latest`、测试工作流自己声明只读权限、PR 的旧运行会被取消而 push 不会、依赖与浏览器有缓存）。五处变异各自打红：把 `cancel-in-progress` 改成 true、删掉 `environment` 块、把钉住的 npm 换成 `latest`、给测试工作流加 `id-token: write`、删掉浏览器缓存步骤。
 ### 0.33.14
 合并 [#13](https://github.com/yugyq/dsh-composer-quill/pull/13)（Librorum545）：设置面板重排、三个快捷键可录制、忽略次数可选 0/1/2，以及手动快捷键的两个真 bug。
