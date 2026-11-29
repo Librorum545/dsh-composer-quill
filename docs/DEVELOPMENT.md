@@ -105,7 +105,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。230 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。236 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流

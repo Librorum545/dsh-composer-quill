@@ -11,6 +11,13 @@ permissions:
   contents: read
   id-token: write # the OIDC token npm exchanges for publish rights
 
+# Publishing is irreversible, so a second tag queued behind a running one waits its
+# turn instead of replacing it halfway. Cancel-in-progress would leave npm holding a
+# publish whose workflow the UI reports as cancelled.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # A published version cannot be taken back, and the tag can point at any commit:
   # run the whole suite here instead of trusting that main was green.
@@ -20,6 +27,13 @@ jobs:
   publish:
     needs: verify
     runs-on: ubuntu-latest
+    # A deployment environment names what this job actually does and gives the owner a
+    # place to add protection rules (required reviewers, a wait timer, branch
+    # restrictions) without touching this file again. No rules are set today: a tag
+    # push must stay hands-free, and the gate that matters — the full suite — is `needs`.
+    environment:
+      name: npm-publish
+      url: https://www.npmjs.com/package/dsh-composer-quill
     steps:
       - uses: actions/checkout@v4
 

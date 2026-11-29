@@ -14,6 +14,13 @@ on:
   # Callable from publish.yml, so a tag cannot ship a commit whose scenarios fail.
   workflow_call:
 
+# A newer push to the same pull request makes the running one pointless, so cancel it.
+# A push to main or a tag must never be cancelled: its result is what a release claims,
+# and publish.yml calls this workflow synchronously.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit:
     name: unit (node ${{ matrix.node }})
@@ -27,6 +34,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          # Both lockfiles, because the scenarios job installs the simulator's own
+          # dependencies and a stale cache would hide a dependency change.
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dev/harness/package-lock.json
       # Root dependencies are needed for the type check only: the suite itself has
       # no runtime dependencies. Without `npm ci` here, `check:types` silently did
       # not run anywhere.
@@ -53,6 +66,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dev/harness/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -64,6 +81,14 @@ jobs:
         run: npm ci --prefix dev/harness --no-audit --no-fund
       - name: Build the simulator bundle
         run: node dev/harness/build.mjs
+      # Chromium is ~120 MB per run; the pinned playwright version fixes the browser
+      # build, so the requirements file is the whole cache key. `--with-deps` still
+      # installs the apt packages, which is the part that cannot be cached.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dev/requirements.txt') }}
       - name: Install Playwright and Chromium
         run: |
           python -m pip install --upgrade pip

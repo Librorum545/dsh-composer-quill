@@ -5029,6 +5029,54 @@ group('host: attachments')
 }
 
 
+  // A workflow file is code that runs with publishing rights, and nothing used to look
+  // at it: a tag could ship whatever the YAML said. These read the two files the way a
+  // reviewer would and fail when a guard disappears.
+
+  const workflow = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')
+
+  check('a running publish is never cancelled by the next tag', () => {
+    const yaml = workflow('publish.yml')
+    assert.equal(/concurrency:\s*\n\s+group:\s*publish-\$\{\{\s*github\.ref\s*\}\}/.test(yaml), true)
+    assert.equal(/cancel-in-progress:\s*false/.test(yaml), true)
+  })
+
+  check('the publishing job is a deployment with a name and a link', () => {
+    const yaml = workflow('publish.yml')
+    assert.equal(/environment:\s*\n\s+name:\s*npm-publish/.test(yaml), true)
+    assert.equal(/url:\s*https:\/\/www\.npmjs\.com\/package\//.test(yaml), true)
+  })
+
+  check('the publishing npm is a version, not a moving tag', () => {
+    const yaml = workflow('publish.yml')
+    assert.equal(/npm install -g npm@\d+\.\d+\.\d+/.test(yaml), true)
+    assert.equal(/npm@latest/.test(yaml), false)
+  })
+
+  check('the test workflow asks for read-only permissions of its own', () => {
+    const yaml = workflow('test.yml')
+    assert.equal(/^permissions:\s*\n\s+contents:\s*read$/m.test(yaml), true)
+    // A called workflow inherits what the caller asked for; publish.yml asks for
+    // id-token, so this file must name its own (narrower) permissions. Check the key,
+    // not the word: the comment at the top of the file explains why it is absent.
+    assert.equal(/^\s*id-token:/m.test(yaml), false)
+  })
+
+  check('a superseded pull-request run is cancelled, a push is not', () => {
+    const yaml = workflow('test.yml')
+    assert.equal(/concurrency:\s*\n\s+group:\s*tests-/.test(yaml), true)
+    assert.equal(/cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/.test(yaml), true)
+  })
+
+  check('dependencies and browsers survive between runs', () => {
+    const yaml = workflow('test.yml')
+    assert.equal(/cache:\s*npm/.test(yaml), true)
+    assert.equal(/dev\/harness\/package-lock\.json/.test(yaml), true)
+    assert.equal(/uses:\s*actions\/cache@v\d/.test(yaml), true)
+    assert.equal(/~\/\.cache\/ms-playwright/.test(yaml), true)
+  })
+
+
 const summary = [
   '',
   `${passed} passed`,

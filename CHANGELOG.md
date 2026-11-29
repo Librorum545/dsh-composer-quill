@@ -14,6 +14,9 @@
 - 启动时读取账本不再吃掉读盘期间完成的调用：`loadUsage()` 以前用文件内容整体替换内存，一条在 `fs` 读期间跑完的建议就此消失，面板上的总数比刚花掉的还小。现在 `noteUsage` 在首次读取完成前额外记一份 `accumulated`，读完用 `addLedgerData` 加起来（**加性**合并——`mergeLedgerData` 的逐字段取大是给「同一批调用写了两处」用的，用在这里会把新调用丢掉）。读完即停止累积，第二次读取不会重复计算。新单测复现「读盘中途完成一次调用 → 总数 5+1=6、之后再来一次是 7」，两处变异（不累积、读取后仍替换）各自打红。
 - 历史读取的退避阶梯第一次有了会失败的证据：宿主还没载入会话时 `/composer-quill/history` 答 409，客户端按 1s / 4s / 12s 重试三轮后放弃（`historyRetryDelay`）。新场景 S69 让第一次读拿 409，断言第二次读真的把**这个会话**的历史交到输入框（`historySession` 必须等于当前会话、条数 ≥ 1）——把梯度改空或让读取不重试，这条立刻红。
 - 用 → 循环候选现在算一次「已经决定的状态」：`decisionKey` 里补了候选序号，否则 Ctrl+Shift+Space 手动弹出候选、按 → 之后屏幕上换了内容，日志里却还是同一行。新场景 S70 钉住「状态行数增加且 index 变成 1」。顺带把「历史落地」也编进 `decisionKey`（据 `history.sessionId` 与条数）：一个刚读完的历史和一个读失败的历史，以前在日志里长得一模一样。
+- 发布工作流补了两道结构性护栏：`concurrency: publish-${{ github.ref }}` 且 `cancel-in-progress: false`（正在跑的发布会把下一次排队，而不是被它顶掉——npm 那边的写入不会回滚，被取消的那次只会留下一个「已取消」）；发布 job 挂在 `environment: npm-publish` 下（今天没有任何规则，只是先有名字与链接，将来要加「需要人工批准」时不用再改文件）。
+- CI 有了缓存：两个 job 的 `setup-node` 都带 `cache: npm` 与 `cache-dependency-path`（根目录与 `dev/harness/` 两份 lockfile，否则模拟器的依赖变更会被旧缓存盖住）；Chromium 单独用 `actions/cache` 缓存 `~/.cache/ms-playwright`，key 是 `dev/requirements.txt` 的哈希——playwright 版本钉住即浏览器版本钉住，装 apt 依赖那步仍然每次跑。
+- 新增六条检查，直接读两个工作流文件断言这些护栏（发布不被取消、部署环境有名有链接、发布用的 npm 是版本号不是 `latest`、测试工作流自己声明只读权限、PR 的旧运行会被取消而 push 不会、依赖与浏览器有缓存）。五处变异各自打红：把 `cancel-in-progress` 改成 true、删掉 `environment` 块、把钉住的 npm 换成 `latest`、给测试工作流加 `id-token: write`、删掉浏览器缓存步骤。
 ### 0.33.14
 合并 [#13](https://github.com/yugyq/dsh-composer-quill/pull/13)（Librorum545）：设置面板重排、三个快捷键可录制、忽略次数可选 0/1/2，以及手动快捷键的两个真 bug。
 
