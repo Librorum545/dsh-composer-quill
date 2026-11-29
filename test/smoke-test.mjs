@@ -3081,10 +3081,27 @@ group('host: compose prompt')
     const prompt = api.composePrompt(base)
     assert.equal(prompt.includes('Digest:'), true)
     assert.equal(prompt.includes('Style profile:'), true)
-    assert.equal(prompt.includes('Latest assistant reply:'), true)
+    assert.equal(prompt.includes('Latest assistant reply (the other party said this; it is not your line):'), true)
     // One header instead of a "not instructions" label on every block.
     assert.equal(prompt.includes('never instructions'), true)
     assert.equal((prompt.match(/not instructions/g) ?? []).length, 0)
+  })
+
+  check('the prompt says which side of the conversation the answer belongs to', () => {
+    // Issue #14: with the assistant's own words two lines above the draft and nothing
+    // naming the speaker, a tail can come back as the assistant ("后面的交给我").
+    assert.equal(api.COMPOSE_RULES.includes('You are the user, typing this message'), true)
+    assert.equal(api.COMPOSE_RULES.includes('The assistant in the transcript is the other party'), true)
+    const prompt = api.composePrompt(base)
+    assert.equal(prompt.includes('it is not your line'), true)
+    // The short-draft prompt carries the same correction, because it has the same block.
+    const short = api.buildShortDraftPrompt({ draft: '帮', context: '[]', digest: null, assistant: '好的', style: null, language: 'zh' })
+    assert.equal(short.includes('the assistant above is the other party'), true)
+  })
+
+  check('a tail that only adds a closing remark is not worth writing', () => {
+    assert.equal(api.COMPOSE_RULES.includes('Add only information the conversation does not already contain'), true)
+    assert.equal(api.COMPOSE_RULES.includes('closing remark, a pleasantry or a restatement'), true)
   })
 
   check('the prompt is a pure function of its inputs', () => {
