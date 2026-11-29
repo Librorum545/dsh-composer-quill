@@ -2,9 +2,9 @@
 
 > **状态：已实施（0.31.33）。** `request()` 先问 `gateFor()`，再按返回的 `effects` 执行；顺序写法的闸门链已删除。
 >
-> 适用版本：0.33.13 ｜ `gateFor()` 与 `request()` 相邻（`client/hooks.js`）
+> 适用版本：0.33.14 ｜ `gateFor()` 与 `request()` 相邻（`client/hooks.js`）
 >
-> **行号说明**：下表「现状行」是 0.31.65 单文件 `client.js` 的行号。0.32.0 起 `client.js` 由 `client/` 八个源文件拼接生成（开头多 8 行分隔注释），行号整体后移；按函数名（`gateFor` / `request`）在 `client/hooks.js` 里查找更稳。
+> **行号说明**：下表「现状行」是 0.31.65 单文件 `client.js` 的行号。0.32.0 起 `client.js` 由 `client/` 九个源文件拼接生成（开头多 9 行分隔注释），行号整体后移；按函数名（`gateFor` / `request`）在 `client/hooks.js` 里查找更稳。
 
 ## 1. 为什么是「闸门表」而不是「状态机」
 
@@ -15,15 +15,16 @@
 ## 2. 入口
 
 ```
-request(mode, forDraft, force = false, delayOverride = null)
+request(mode, forDraft, force = false, delayOverride = null, explicit = false)
 ```
 
 | 参数 | 含义 | 谁传 |
 |---|---|---|
 | `mode` | `'compose'` \| `'next'` | 五个发起方 |
 | `forDraft` | 要预测的草稿；`null` 时取此刻输入框内容 | 打字防抖、安全网、手动；`next` 传 `''` |
-| `force` | 跳过第 4、5 类闸门（去重与已答） | 回合结束、手动 |
-| `delayOverride` | 覆盖排期延迟 | 打字防抖（被覆盖时传 1200） |
+| `force` | 跳过第 4 类闸门（去重与 store 已有结果） | 回合结束、手动 |
+| `delayOverride` | 覆盖排期延迟 | 打字防抖（被覆盖时传 1200）；手动传 0 |
+| `explicit` | 手动优先：跳过「存储刚答过」与「已按 Esc」 | 只有手动 |
 
 统一延迟：`delayOverride ?? (mode === 'next' ? NEXT_DEBOUNCE_MS(320) : debounceMs(默认 120))`。**每次调用先 `stopTimer()`**，即后到的排期取消先到的。
 
@@ -34,13 +35,13 @@ request(mode, forDraft, force = false, delayOverride = null)
 | **G1** | 未启用 | `!enabled` | `latest.current` | return | 无 | 1632 |
 | **G1'** | 无会话 | `sessionId === null` | `latest.current` | return | 无 | 1632 |
 | **G2** | 会话未加载（退避中） | `liveBlocked()` = `Date.now() < notLive.until` | `notLive` | return | 退避到期由 `markNotLive` 的定时器自行重发 | 1633 |
-| **G3** | 存储刚答过 | 同 `mode｜draft` 且 `servedFromStore.at` 在 5s 内 | `servedFromStore` | `report('reuse','store')` + return | **不写 `lastCall`** | 1638–1643 |
+| **G3** | 存储刚答过 | `!explicit` 且同 `mode｜draft` 且 `servedFromStore.at` 在 5s 内 | `servedFromStore` | `report('reuse','store')` + return | **不写 `lastCall`** | 1638–1643 |
 | **G4a** | 900ms 去重 | `!force` 且同 `mode｜draft` 且 `lastCall.at` 在 900ms 内 | `lastCall` | `report('dedupe')`，按 `max(80, 900-Δ)` 重新 `request(...)` + return | **不改 `lastCall`**，重排一次可能再次被拦 | 1648–1656 |
 | **G4b** | store 已有结果 | `mode==='compose'` 且 `store.request` 的 `sessionId`/`kind`/`draft` 与本请求相同、相位是 `ready`/`empty` | `ghost.getSnapshot()` | `report('reuse',phase)` + return | **写 `lastCall`**（与 G3 不同） | `client/store.js` 的 `gateFor` |
 | **G4c** | 通过去重 | 其余 `!force` 情形 | — | 继续 | **写 `lastCall = {key, now}`** | 1667 |
 | **G5a** | 回合进行中 | `running` | `latest.current` | return（`next` 与 `compose` 各自都判） | 无 | 1669, 1671 |
 | **G5b** | 草稿太短 | `mode==='compose'` 且 `draftNow.trim().length < 1` | — | return | 无 | 1671 |
-| **G5c** | 已按 Esc | `mode==='compose'` 且 `dismissedDraft === draftNow` | `dismissedDraft` | return | 无 | 1672 |
+| **G5c** | 已按 Esc | `!explicit` 且 `mode==='compose'` 且 `dismissedDraft === draftNow` | `dismissedDraft` | return | 无 | 1672 |
 | **G5d** | 空输入框才有 `next` | `mode==='next'` 且 `!draftEmpty` | `latest.current` | return | 无 | 1669 |
 | **G6** | 在飞请求已覆盖 | `phase==='loading'` 且 `store.request !== null` 且 `inFlightCovers(store.request.draft, draftNow)` | `ghost.getSnapshot()` | `report('reuse','in-flight')` + return | 无 | `client/store.js` 的 `gateFor` |
 | **G7** | 放行 | 以上皆未命中 | — | 发送 | `compose`：写 `lastRequested`、`streamStart`；`next`：`begin` | 1685–1687, 1782 |
@@ -55,9 +56,10 @@ request(mode, forDraft, force = false, delayOverride = null)
 | 安全网 | `('compose', text)` | 全部；且它自己先做了一遍前缀判断（G6 的近似） |
 | 失败重试 | `('compose', draft)` | 全部 |
 | 回合结束 | `('next', '', true)` | G1, G1', G2, G5a, G5d（跳过 G3/G4/G6） |
-| 手动 | `('compose', live.draft)`（不改 force） | 全部；但它先写了 `lastRequested` |
+| 手动（空输入框） | `('next', '', true, 0, true)` | G1, G1', G2, G5a, G5d |
+| 手动（有草稿） | `('compose', live.draft, true, 0, true)` | G1, G1', G2, G5a, G5b |
 
-**手动为什么不是 `force`**：写了 `lastRequested` 已经让安全网跳过，若再 `force` 就会绕过 G4b（store 已有结果）——手动反而更容易重复花钱。现状如此，建议保留。
+**手动是 `force + explicit`**：用户按下的是一份明确的意图，Esc 关掉后唯一的回来方式就是它，所以它要覆盖 G3（刚复用过的存储结果）、G4a/G4b（去重与 store 已有结果）和 G5c（已按 Esc）。它仍然受 G1/G1'/G2/G5a/G5b 约束——没有会话、退避中、回合进行中、草稿太短时，手动也不该强行发。空输入框没有可补写的草稿，因此手动在那里要的是「下一句」，不是一次注定被 G5b 拦下的补写。
 
 ## 5. 必须保留的五处怪癖
 
@@ -77,7 +79,7 @@ request(mode, forDraft, force = false, delayOverride = null)
 |---|---|---|---|
 | A | G4a 与 G4b 顺序：先「刚发过」还是先「已有结果」 | 先去重（G4a），再查 store（G4b） | **保持**。去重是无成本的本地判断，store 查询要取快照 |
 | B | G6 只对 `compose` 生效 | 是 | **保持**。`next` 没有「增量覆盖」的概念，`inFlightCovers` 的语义用不上 |
-| C | 手动是否该 `force` | 否 | **保持否**，理由见上表 |
+| C | 手动是否该 `force` | 是，且额外带 `explicit` | **保持**。旧建议「不 force」只看到了重复计费的风险，漏掉了 G5c：Esc 之后同一份草稿的手动请求会被永久拦下（本次 PR 修的 bug）。手动失败后安全网仍会重试，成本有界 |
 
 ## 7. 迁移怎么验证「没变行为」
 

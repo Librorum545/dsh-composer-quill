@@ -4,7 +4,7 @@
 
 `client.js` 里目前有五个地方会调 `request()`，各自的守卫散落在 effect 里，靠注释和实测记忆维持一致。本文件列的是**现状 + 已定的三条决定**，改结构时以它为准，行为改变也要先改它。
 
-> 适用版本：0.33.13
+> 适用版本：0.33.14
 > 相关常量：`COMPOSE_DEBOUNCE_MS = 120`、`COVERED_DEBOUNCE_MS = 1200`、`RETRIGGER_INTERVAL_MS = 3000`、`CLIENT_TIMEOUT_MS = 20000`、`MIN_DRAFT_CHARS = 1`
 
 ## 五个发起方
@@ -15,7 +15,7 @@
 | 2 | **安全网** | 每 3000ms 轮询一次 | `request('compose', text)`（`force` 为 false） | 同上之外再加：`!composing`、`switchDraft` 已结算、`text !== lastRequested`、`dismissedDraft !== text`、store 未对本草稿处于非 idle、屏幕上建议不以本草稿为前缀 | 3000ms 轮询 |
 | 3 | **失败重试** | store 进入 `phase==='error' && kind==='compose'` | `request('compose', draft)` | 额外：`state.request.draft === draft`、`retriedFor !== draft`；**每份草稿一次** | 1200ms 后发 |
 | 4 | **会话切换 / 回合结束** | `running` 由真变假 | `request('next', '', true)` | `enabled`、`draftEmpty`、`mode !== 'manual'`；先 `hydrateStored('next','')` | 立即（`force` 跳过 900ms 去重） |
-| 5 | **手动触发** | `Ctrl/Cmd+Shift+Space` | `request('compose', live.draft)` | `enabled`、`sessionId !== null`、`draft.trim().length >= 1`（**不看 `mode`**） | 立即，并先写 `lastRequested` |
+| 5 | **手动触发** | 手动快捷键（默认 `Ctrl+Shift+Space`） | 空输入框：`request('next', '', true, 0, true)`；有草稿：`request('compose', live.draft, true, 0, true)` | `enabled`、`sessionId !== null`（**不看 `mode`**）；空/非空由 `manualAsk()` 决定 | 立即；`compose` 先写 `lastRequested` |
 
 ## `request()` 内部的五道闸门（顺序即优先级）
 
@@ -23,9 +23,9 @@
 |---|---|---|
 | 1 | `enabled` / `sessionId` | 关闭或未挂载会话 |
 | 2 | `liveBlocked()` | 宿主未加载会话（409）后退避中：700ms × 2ⁿ，上限 15s |
-| 3 | `servedFromStore`（5s 内） | 同一 `mode|draft` 刚被存储回答过 |
-| 4 | 900ms 去重（`force` 时跳过） | 同一 `mode|draft` 在 900ms 内已发过；到点自动补发，不丢 |
-| 5 | store 已对本草稿有 `ready`/`empty` | 已有可用结果 |
+| 3 | `servedFromStore`（5s 内，`explicit` 时跳过） | 同一 `mode|draft` 刚被存储回答过 |
+| 4 | 900ms 去重与 store 已有结果（`force` 时跳过） | 同一 `mode|draft` 在 900ms 内已发过；或 store 已有该草稿的 `ready`/`empty` |
+| 5 | 已按 Esc（`explicit` 时跳过） | 手动以外的发起方，遇到同一份被 Esc 关掉的草稿 |
 
 ## 发起方之间的互斥
 
@@ -34,7 +34,7 @@
 | 打字防抖 ⟷ 安全网 | **互斥**。安全网看到屏幕上建议以本草稿为前缀就跳过（S18 量到过重复调用） |
 | 打字防抖 ⟷ 重试 | 重试 effect 的依赖里含 `draft`：打一个字就清掉那个 1200ms 定时器，随后 `state.request.draft !== draft` 让它直接返回——**打字即取消这次重试** |
 | 重试 ⟷ 会话切换 | 回合结束会 `retriedFor = null`，下一轮重新给一次额度 |
-| 手动 ⟷ 其它 | 手动不受 `mode` 限制，也不受 `dismissedDraft` 限制（`Esc` 关掉后仍可手动要） |
+| 手动 ⟷ 其它 | 手动不受 `mode` 限制，也不受 `dismissedDraft` 限制：`Esc` 关掉后，同一个键就是重新打开的唯一入口。空输入框发「下一句」，有草稿发「补写」 |
 | 手动 ⟷ 安全网 | 手动会先写 `lastRequested`，安全网随后跳过 |
 | 会话切换 ⟷ 打字防抖 | 切换时草稿变空，打字 effect 先于会话 effect 运行，所以「清空」分支里先查存储 |
 

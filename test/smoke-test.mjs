@@ -1871,7 +1871,7 @@ check('a frame left over from another session cannot join the new one', () => {
 
 check('a run of ignored suggestions withholds rewrites, not tails', () => {
   const ghost = moduleExports.__test.createGhostStore()
-  ghost.setSuppressRewrites(true)
+  ghost.setIgnoreLimit(1)
   const push = (mode, text) => {
     const request = ghost.newRequest('s-pause', '草稿', '')
     ghost.streamStart(request, 'compose')
@@ -1903,21 +1903,80 @@ check('a run of ignored suggestions withholds rewrites, not tails', () => {
   const back = push('full', '帮我把这段日志整理一下，找出报错的那几行。')
   assert.deepEqual(back.items, ['帮我把这段日志整理一下，找出报错的那几行。'])
 
-  // Turning the switch off disables the rule outright.
-  ghost.setSuppressRewrites(false)
+  // Turning the rule off disables it outright.
+  ghost.setIgnoreLimit(0)
   ghost.noteIgnored(); ghost.noteIgnored(); ghost.noteIgnored(); ghost.noteIgnored()
   const off = push('full', '仍然可以整段改写。')
   assert.deepEqual(off.items, ['仍然可以整段改写。'])
 })
 
+check('the ignore limit is a setting, so two ignores can be asked for', () => {
+  const ghost = moduleExports.__test.createGhostStore()
+  ghost.setIgnoreLimit(2)
+  const push = (mode, text) => {
+    const request = ghost.newRequest('s-limit2', '草稿', '')
+    ghost.streamStart(request, 'compose')
+    ghost.streamModeSet(mode)
+    ghost.streamDelta(text, request)
+    ghost.streamFinal(text, mode, request)
+    return ghost.getSnapshot()
+  }
+
+  // First ignore is still not a decision at limit 2.
+  ghost.noteIgnored()
+  const first = push('full', '整段改写：把日志整理成三条要点。')
+  assert.deepEqual(first.items, ['整段改写：把日志整理成三条要点。'], 'one ignore must not suppress at limit 2')
+  assert.equal(ghost.suppressState().on, false)
+
+  // Second ignore is.
+  ghost.noteIgnored()
+  const second = push('full', '整段改写：按服务分组统计。')
+  assert.deepEqual(second.items, [])
+  assert.equal(ghost.takeSuppressed(), true, 'two ignores must suppress at limit 2')
+
+  // And the limit itself is clamped to the three values the panel offers.
+  ghost.setIgnoreLimit(99)
+  assert.equal(ghost.suppressState().limit, 2, 'a limit above two is two')
+})
+
+check('the ignore limit changes when rewrites stop, including off', () => {
+  const ghost = moduleExports.__test.createGhostStore()
+  const push = (mode, text) => {
+    const request = ghost.newRequest('s-limit', '草稿', '')
+    ghost.streamStart(request, 'compose')
+    ghost.streamModeSet(mode)
+    ghost.streamDelta(text, request)
+    ghost.streamFinal(text, mode, request)
+    return ghost.getSnapshot()
+  }
+
+  ghost.setIgnoreLimit(2)
+  assert.equal(ghost.suppressState().limit, 2)
+  push('full', '第一次改写')
+  ghost.noteIgnored()
+  // One ignore is not enough at limit two: the next rewrite still lands.
+  assert.equal(push('full', '第二次改写').items.length, 1)
+  ghost.noteIgnored()
+  assert.equal(push('full', '第三次改写').items.length, 0, 'the second ignore suppresses')
+  assert.equal(ghost.suppressState().on, true)
+
+  // Accepting restores rewrites, and off ignores the streak entirely.
+  ghost.noteAccepted()
+  ghost.setIgnoreLimit(0)
+  ghost.noteIgnored()
+  ghost.noteIgnored()
+  assert.equal(ghost.suppressState().on, false)
+  assert.equal(push('full', '关闭后仍可改写').items.length, 1)
+})
+
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 120, timeoutMs: 20000, modelRoute: null, reasoning: 'off', suppressRewrites: true })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 120, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
   assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 9999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 2000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', suppressRewrites: true })
+    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 2000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
@@ -1925,9 +1984,14 @@ check('normalizeConfig clamps and defaults every field', () => {
   )
   assert.deepEqual(normalizeConfig({ mode: 'nonsense', debounceMs: 'abc' }).mode, 'auto')
   assert.equal(normalizeConfig({ debounceMs: '150' }).debounceMs, 150)
-  // Suppression is on unless it was explicitly turned off.
-  assert.equal(normalizeConfig({ suppressRewrites: false }).suppressRewrites, false)
-  assert.equal(normalizeConfig({ suppressRewrites: 'nonsense' }).suppressRewrites, true)
+  // The ignore limit is off, one or two; the legacy boolean migrates.
+  assert.equal(normalizeConfig({ ignoreLimit: 0 }).ignoreLimit, 0)
+  assert.equal(normalizeConfig({ ignoreLimit: 2 }).ignoreLimit, 2)
+  assert.equal(normalizeConfig({ ignoreLimit: 7 }).ignoreLimit, 2)
+  assert.equal(normalizeConfig({ ignoreLimit: 'nonsense' }).ignoreLimit, 1)
+  assert.equal(normalizeConfig({ suppressRewrites: false }).ignoreLimit, 0, 'legacy off')
+  assert.equal(normalizeConfig({ suppressRewrites: true }).ignoreLimit, 1, 'legacy on keeps the measured default')
+  assert.equal(normalizeConfig({}).ignoreLimit, 1)
 })
 
 check('a thinking intensity is kept only when it is one we can ask for', () => {
@@ -1948,15 +2012,141 @@ check('a stored model route survives only when it is complete', () => {
   assert.equal(normalizeConfig({}).modelRoute, null, 'default follows the session')
 })
 
-check('settings row renders the mode, pause and timeout controls', () => {
+check('settings row leads with the keyboard group and drops the old subtitle', () => {
   const tree = unwrap(entryOf('settings.section').component({
     t: (key) => key,
-    config: { subscribe: () => () => {}, getSnapshot: () => ({ enabled: true, mode: 'auto', debounceMs: 120, timeoutMs: 20000 }), set: () => {} },
+    config: {
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        nextEnabled: true,
+        composeEnabled: true,
+        mode: 'auto',
+        language: 'auto',
+        debounceMs: 120,
+        timeoutMs: 20000,
+        reasoning: 'off',
+        ignoreLimit: 1,
+        keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' },
+      }),
+      set: () => {},
+    },
   }))
   const flat = JSON.stringify(tree)
-  for (const marker of ['settings-mode', 'settings-debounce', 'settings-timeout', 'settings.manualHint']) {
+  for (const marker of ['settings-mode', 'settings-debounce', 'settings-timeout', 'settings-ignore-limit']) {
     assert.ok(flat.includes(marker), `missing ${marker}`)
   }
+  // The three recorder rows are component elements: their field identifies each.
+  for (const field of ['accept', 'dismiss', 'manual']) {
+    assert.ok(flat.includes(`"field":"${field}"`), `missing key recorder ${field}`)
+  }
+  // The keyboard group is the first section after the title; the subtitle is gone.
+  assert.ok(flat.indexOf('settings.section.keys') < flat.indexOf('settings.section.capability'))
+  assert.ok(!flat.includes('settings.description'), 'the subtitle is no longer part of the panel')
+  // Every group's explanatory copy is still wired to its row.
+  for (const label of [
+    'settings.next.hint', 'settings.compose.hint',
+    'settings.ignoreLimit', 'settings.ignoreLimit.hint', 'settings.reasoning.hint',
+  ]) {
+    assert.ok(flat.includes(label), `missing ${label}`)
+  }
+  // The language option is "follow system (zh-CN)", half-width parens only.
+  assert.ok(flat.includes('settings.language.auto ('), 'half-width space + paren')
+  assert.ok(!flat.includes('settings.language.auto（'), 'no full-width paren')
+})
+
+/** Find the props of the first node carrying a data marker, for style contracts. */
+const propsOf = (node, marker) => {
+  if (node === null || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = propsOf(child, marker)
+      if (found !== null) return found
+    }
+    return null
+  }
+  const element = node.$$el
+  if (!Array.isArray(element)) return null
+  const props = element[1] ?? {}
+  if (props['data-composer-quill'] === marker) return props
+  for (const child of element.slice(2)) {
+    const found = propsOf(child, marker)
+    if (found !== null) return found
+  }
+  return null
+}
+
+check('every settings control is the same width as the right-hand column', () => {
+  const tree = unwrap(entryOf('settings.section').component({
+    t: (key) => key,
+    config: {
+      subscribe: () => () => {},
+      getSnapshot: () => ({
+        nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto',
+        debounceMs: 120, timeoutMs: 20000, reasoning: 'off', ignoreLimit: 1,
+        keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' },
+      }),
+      set: () => {},
+    },
+  }))
+  // The three selects stretch across the fixed 260px control column; the two
+  // numeric inputs share one width, so their right edges line up.
+  for (const marker of ['settings-mode', 'settings-language', 'settings-reasoning', 'settings-ignore-limit']) {
+    const props = propsOf(tree, marker)
+    assert.equal(props?.style?.width, '100%', `${marker} must fill the control column`)
+  }
+  for (const marker of ['settings-debounce', 'settings-timeout']) {
+    assert.equal(propsOf(tree, marker)?.style?.width, '96px', `${marker} width`)
+  }
+})
+
+group('client: keyboard shortcuts')
+
+check('the three defaults are stored as canonical chords', () => {
+  const { DEFAULT_KEYS, normalizeConfig, parseHotkey } = moduleExports.__test
+  assert.deepEqual(DEFAULT_KEYS, { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' })
+  assert.deepEqual(normalizeConfig({}).keys, { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' })
+  // Spelling variations collapse to one form, so comparisons never miss.
+  assert.equal(normalizeConfig({ keys: { manual: 'ctrl + shift + space' } }).keys.manual, 'Ctrl+Shift+Space')
+  assert.equal(normalizeConfig({ keys: { dismiss: 'escape' } }).keys.dismiss, 'Esc')
+  assert.equal(parseHotkey('Ctrl+Shift+Space').key, 'Space')
+  // A malformed or unsafe stored chord falls back field by field.
+  assert.equal(normalizeConfig({ keys: { accept: 'A' } }).keys.accept, 'Tab')
+  assert.equal(normalizeConfig({ keys: { manual: 'Ctrl' } }).keys.manual, 'Ctrl+Shift+Space')
+  assert.equal(normalizeConfig({ keys: 'nonsense' }).keys.accept, 'Tab')
+})
+
+check('the recorder accepts only chords that cannot swallow typing', () => {
+  const { isSafeHotkey } = moduleExports.__test
+  assert.equal(isSafeHotkey('Tab'), true)
+  assert.equal(isSafeHotkey('F7'), true)
+  assert.equal(isSafeHotkey('Ctrl+K'), true)
+  assert.equal(isSafeHotkey('Alt+Shift+J'), true)
+  // Bare printable keys, Space and Enter are refused; Shift alone still types.
+  assert.equal(isSafeHotkey('A'), false)
+  assert.equal(isSafeHotkey('Shift+A'), false)
+  assert.equal(isSafeHotkey('Space'), false)
+  assert.equal(isSafeHotkey('Enter'), false)
+  assert.equal(isSafeHotkey('Ctrl'), false)
+})
+
+check('a keydown matches exactly the recorded chord', () => {
+  const { eventMatchesHotkey, hotkeyFromEvent } = moduleExports.__test
+  const ev = (key, mods = {}) => ({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods })
+  assert.equal(eventMatchesHotkey(ev('Tab'), 'Tab'), true)
+  assert.equal(eventMatchesHotkey(ev('Tab', { shiftKey: true }), 'Tab'), false, 'Shift+Tab still belongs to the host')
+  assert.equal(eventMatchesHotkey(ev(' ', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Space'), true)
+  assert.equal(eventMatchesHotkey(ev('k', { ctrlKey: true }), 'Ctrl+K'), true, 'letters compare case-insensitively')
+  assert.equal(eventMatchesHotkey(ev('Escape'), 'Esc'), true)
+  assert.equal(eventMatchesHotkey(ev('k', { ctrlKey: true, shiftKey: true }), 'Ctrl+K'), false)
+  assert.equal(hotkeyFromEvent(ev('Control', { ctrlKey: true })), null, 'a modifier alone is not a chord')
+  assert.equal(hotkeyFromEvent(ev(' ', { ctrlKey: true, shiftKey: true })), 'Ctrl+Shift+Space')
+})
+
+check('manual asks the next message on an empty composer and a completion otherwise', () => {
+  const { manualAsk } = moduleExports.__test
+  assert.deepEqual(manualAsk(''), { mode: 'next', draft: '' })
+  assert.deepEqual(manualAsk('   '), { mode: 'next', draft: '' })
+  assert.deepEqual(manualAsk('帮我看下'), { mode: 'compose', draft: '帮我看下' })
 })
 
 check('the pacing fields do not clamp while the user types', () => {
@@ -1964,12 +2154,23 @@ check('the pacing fields do not clamp while the user types', () => {
   // the field impossible to retype (delete the value, it jumps to the minimum).
   const source = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
   for (const name of ['settings-debounce', 'settings-timeout']) {
-    const at = source.indexOf(`name: '${name}'`)
-    assert.equal(at > 0, true, `missing ${name}`)
-    const block = source.slice(at, at + 420)
-    assert.equal(block.includes('onCommit'), true, `${name} does not commit on blur`)
-    assert.equal(block.includes('onChange'), false, `${name} still clamps on every keystroke`)
+    // The call wraps after the helper name, so match across whitespace.
+    const call = new RegExp(`numberField\\(\\s*'${name}'`)
+    assert.equal(call.test(source), true, `missing ${name}`)
   }
+  // One helper builds both fields, so the guard lives there: it must hand the value to
+  // NumberField, which keeps a draft and only commits on blur/Enter.
+  const helperAt = source.indexOf('const numberField')
+  assert.equal(helperAt > 0, true, 'missing the pacing field helper')
+  const helper = source.slice(helperAt, helperAt + 700)
+  assert.equal(helper.includes('onCommit'), true, 'the pacing field does not commit on blur')
+  assert.equal(helper.includes('onChange'), false, 'the pacing field still clamps on every keystroke')
+  const fieldAt = source.indexOf('function NumberField')
+  assert.equal(fieldAt > 0, true, 'missing NumberField')
+  const field = source.slice(fieldAt, fieldAt + 1200)
+  assert.equal(field.includes('onBlur: commit'), true, 'NumberField must commit on blur')
+  assert.equal(field.includes('onChange: (event) => setDraft'), true, 'NumberField must keep a draft')
+  assert.equal(field.includes('Math.min(max, Math.max(min'), true, 'NumberField must clamp only when committing')
 })
 
 /** The prompt that reaches the model must not carry a raw credential. */
@@ -3311,6 +3512,30 @@ group('client: gates')
     assert.deepEqual(effects(base({ dismissed: '帮我把这段日志' })), ['mark-last-call'])
     // force skips that bookkeeping entirely.
     assert.deepEqual(effects(base({ force: true, live: live({ running: true }) })), [])
+  })
+
+  check('a manual ask overrides a dismissal, never the Host protections', () => {
+    // The bug this pins: Esc closed the draft, then Ctrl+Shift+Space did nothing
+    // because G5c saw the dismissal the manual ask was meant to override.
+    assert.equal(gate(base({ dismissed: '帮我把这段日志' })), 'G5c')
+    assert.equal(gate(base({ dismissed: '帮我把这段日志', explicit: true })), 'G7')
+    assert.equal(gate(base({ served: { key: 'compose|帮我把这段日志', at: 9_000 }, explicit: true })), 'G7')
+    const answered = { sessionId: 's1', draft: '帮我把这段日志', attachmentKey: '', epoch: 1 }
+    assert.equal(gate(base({
+      force: true,
+      explicit: true,
+      stored: { sessionId: 's1', kind: 'compose', phase: 'ready', request: answered, itemsRequest: answered },
+    })), 'G7')
+    // No session, backoff, a running turn and a too-short draft still stop it.
+    assert.equal(gate(base({ explicit: true, live: live({ sessionId: null }) })), 'G1')
+    assert.equal(gate(base({ explicit: true, blockedUntil: 20_000 })), 'G2')
+    assert.equal(gate(base({ explicit: true, live: live({ running: true }) })), 'G5a')
+    assert.equal(gate(base({ explicit: true, forDraft: ' ', live: live({ draft: ' ' }) })), 'G5b')
+    // An explicit ask on an empty composer is the next-message request.
+    assert.equal(gate({
+      mode: 'next', forDraft: '', now: 10_000,
+      live: live({ draft: '', draftEmpty: true }), explicit: true,
+    }), 'G7')
   })
 
   check('the reuse gates report why they reused', () => {

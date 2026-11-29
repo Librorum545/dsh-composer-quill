@@ -27,6 +27,9 @@
        */
       function renderStatusChip(input) {
         const { t, hintKey, statusText, failureText, position, running, chipStyle } = input
+        const acceptKey = typeof input.acceptKey === 'string' ? input.acceptKey : DEFAULT_KEYS.accept
+        // The label names the key that is actually bound, not the factory default.
+        const hintFor = (key) => t(key).replace('{key}', () => acceptKey)
         const kind = statusChipKind({ pending: input.pendingAny, failure: failureText, empty: input.emptyReady === true, undo: input.undoReady === true, suggestion: statusText })
         if (kind === 'pending') {
           return h('span', {
@@ -63,15 +66,15 @@
           return h('button', {
             type: 'button',
             'data-composer-quill': 'dock-suggestion',
-            title: t(hintKey),
+            title: hintFor(hintKey),
             onClick: () => input.onAccept(),
             style: { ...chipStyle, cursor: 'pointer' },
-          }, `${t(hintKey)}：${statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText}${position}`)
+          }, `${hintFor(hintKey)}：${statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText}${position}`)
         }
         return h('span', {
           'data-composer-quill': 'dock-hint',
           style: { ...chipStyle, borderStyle: 'none', color: 'var(--dsw-alias-label-tertiary, #8a8f98)', opacity: 0.75 },
-        }, t(running ? 'hint.busy' : 'hint.keys'))
+        }, running ? t('hint.busy') : (input.keysHint ?? t('hint.keys')))
       }
 
     /** The dock's booking, kept in a ref: it drives effects, not layout. */
@@ -394,6 +397,10 @@
      */
     function useComposerKeys(input) {
       const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
+      const keys = input.keys ?? DEFAULT_KEYS
+      const acceptKey = keys.accept ?? DEFAULT_KEYS.accept
+      const dismissKey = keys.dismiss ?? DEFAULT_KEYS.dismiss
+      const manualKey = keys.manual ?? DEFAULT_KEYS.manual
     // Shortcuts and edit events, restricted to the composer.
     React.useEffect(() => {
       // "The editor" used to mean whichever composer had focus. With two composers on
@@ -430,29 +437,34 @@
       const onCompositionEnd = () => { composing.current = false }
       const onKeyDown = (event) => {
         if (event.defaultPrevented || composing.current || event.isComposing || event.keyCode === 229) return
-        // Esc closes our ghost from anywhere: it only touches this dock's layer, so it
-        // cannot disturb another pane. Every other key acts only in our own composer —
-        // Tab in another pane used to accept this pane's suggestion.
-        const ownFocus = inOwnEditor(document.activeElement)
-        // Esc is handled wherever the focus is (issue #11): it only closes this dock's
-        // layer, so it cannot disturb another pane or swallow another dock's Esc.
-        if (!ownFocus && event.key !== 'Escape') return
-        // Manual trigger: works even when automatic suggestions are off.
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.code === 'Space' || event.key === ' ')) {
+        // The dismiss chord works wherever the focus is (issue #11): it only closes this
+        // dock's layer, so it cannot disturb another pane or swallow that pane's keys.
+        // Every other shortcut acts only inside our own composer — Tab in another pane
+        // used to accept this pane's suggestion.
+        if (!inEditor(document.activeElement) && !eventMatchesHotkey(event, dismissKey)) return
+        // Manual trigger: works even when automatic suggestions are off, and is the
+        // only way back after Esc closed this draft (the request is explicit).
+        if (eventMatchesHotkey(event, manualKey)) {
           const live = latest.current
-          if (!live.enabled || live.sessionId === null || live.draft.trim().length < MIN_DRAFT_CHARS) return
+          if (!live.enabled || live.sessionId === null) return
           event.preventDefault()
           event.stopPropagation()
-          // Claim this draft: leaving it null lets the 700 ms safety net
-          // cancel and restart the request we just started.
-          lastRequested.current = requestSignature(live.draft, live.attachmentKey)
-          request('compose', live.draft)
+          const ask = manualAsk(live.draft)
+          if (ask.mode === 'compose') {
+            // Claim this draft: leaving it null lets the 700 ms safety net
+            // cancel and restart the request we just started.
+            lastRequested.current = requestSignature(live.draft, live.attachmentKey)
+          }
+          // force: the ask overrides dedupe and a stored answer; explicit: it also
+          // overrides the Esc dismissal for this exact draft.
+          request(ask.mode, ask.draft, true, 0, true)
           return
         }
         if (event.key === 'Enter') { dismissAll(); return }
-        if (event.key === 'Escape') {
+        if (eventMatchesHotkey(event, dismissKey)) {
           // Residue is this Session's layer plus anything a dead dock left behind; a
-          // live layer in another pane is that pane's, and Esc stays out of its way.
+          // live layer in another pane is that pane's, and the dismiss chord stays out
+          // of its way.
           const mineSession = latest.current?.sessionId
           const residue = typeof ghostLayer.hasResidue === 'function'
             ? ghostLayer.hasResidue(mineSession ?? undefined)
@@ -467,7 +479,7 @@
           return
         }
         if (!visible) return
-        if (isAcceptKey(event)) {
+        if (eventMatchesHotkey(event, acceptKey)) {
           if (acceptRef.current(true)) {
             event.preventDefault()
             event.stopPropagation()
@@ -489,7 +501,7 @@
         window.removeEventListener('compositionend', onCompositionEnd, true)
         window.removeEventListener('keydown', onKeyDown, true)
       }
-    }, [visible, nextActive, items.length, ghost, ghostLayer, dismissAll])
+    }, [visible, nextActive, items.length, ghost, ghostLayer, dismissAll, acceptKey, dismissKey, manualKey])
     }
 
     /**
@@ -686,7 +698,7 @@
       /** The draft a scheduled request is about to ask for, and until when. */
       const claim = React.useRef({ key: '', until: 0 })
 
-      const request = React.useCallback((mode, forDraft, force = false, delayOverride = null) => {
+      const request = React.useCallback((mode, forDraft, force = false, delayOverride = null, explicit = false) => {
         stopTimer()
         // Claim the draft now, not when the call actually starts: the safety net polls
         // on its own clock and must see the pending request even before it fires.
@@ -705,6 +717,7 @@
             mode,
             forDraft,
             force,
+            explicit,
             now,
             live: {
               enabled: live.enabled,

@@ -10,7 +10,12 @@
       timeoutMs: 20000,
       modelRoute: null,   // { provider, model } or null: follow the session
       reasoning: 'off',   // 'off' | 'low' | 'high' | 'max'
-      suppressRewrites: true, // pause rewrites after IGNORE_STREAK_LIMIT ignores
+      // Whole-draft rewrites pause after this many ignored suggestions in a row.
+      // 0 (off) | 1 (measured default) | 2.
+      ignoreLimit: 1,
+      // Accept, dismiss and manual chords. Defaults are the documented contract;
+      // a custom value is accepted but warned about (see dock.js).
+      keys: DEFAULT_KEYS,
     })
 
     /** Coerce anything we find in storage into a usable configuration. */
@@ -32,8 +37,36 @@
         timeoutMs: clamp(source.timeoutMs, 3000, 60000, DEFAULT_CONFIG.timeoutMs),
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
-        suppressRewrites: source.suppressRewrites !== false,
+        ignoreLimit: normalizeIgnoreLimit(source),
+        keys: normalizeKeys(source.keys),
       }
+    }
+
+    /**
+     * Off, one ignore or two. Older builds stored a boolean `suppressRewrites`;
+     * `false` migrates to off and everything else to the measured default of one.
+     */
+    function normalizeIgnoreLimit(source) {
+      const raw = source?.ignoreLimit
+      if (raw !== undefined && raw !== null && raw !== '') {
+        const value = Number(raw)
+        if (Number.isFinite(value)) return value <= 0 ? 0 : value >= 2 ? 2 : 1
+      }
+      return source?.suppressRewrites === false ? 0 : 1
+    }
+
+    /**
+     * Three chords, each falling back to its default on its own. A hand-edited or
+     * half-written record must not take the whole keyboard configuration down.
+     */
+    function normalizeKeys(raw) {
+      const source = raw !== null && typeof raw === 'object' ? raw : {}
+      const pick = (field) => {
+        const chord = normalizeHotkey(source[field])
+        // A chord that would swallow ordinary typing is not a preference: fall back.
+        return chord !== null && isSafeHotkey(chord) ? chord : DEFAULT_KEYS[field]
+      }
+      return { accept: pick('accept'), dismiss: pick('dismiss'), manual: pick('manual') }
     }
 
     /**
@@ -265,7 +298,12 @@
         getSnapshot: store.getSnapshot,
         subscribe: store.subscribe,
         set: (patch) => {
-          const next = normalizeConfig({ ...store.getSnapshot(), ...patch })
+          const current = store.getSnapshot()
+          // Keys are one object: a patch naming one chord must not reset the other two.
+          const merged = patch !== null && typeof patch === 'object' && patch.keys !== undefined
+            ? { ...patch, keys: { ...current.keys, ...patch.keys } }
+            : patch
+          const next = normalizeConfig({ ...current, ...merged })
           try {
             window.localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
           } catch {

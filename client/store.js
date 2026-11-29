@@ -31,6 +31,11 @@
       const mode = input?.mode === 'next' ? 'next' : 'compose'
       const now = Number.isFinite(input?.now) ? input.now : Date.now()
       const force = input?.force === true
+      // A manual ask is the user overriding an earlier decision: it is the only way
+      // back from "Esc closed this draft", so it skips the dismissal and the reuse
+      // gates. Everything that protects the Host (no session, backoff, a turn in
+      // flight, a too-short draft) still applies.
+      const explicit = input?.explicit === true
       // "||" not "??": an empty forDraft means "use whatever is in the composer now".
       const draftNow = mode === 'next' ? '' : (input?.forDraft || live.draft || '')
       // The attachments belong in the key: the same draft with a different picture is
@@ -50,10 +55,12 @@
       if (now < (input?.blockedUntil ?? 0)) return stop('G2')
 
       const served = input?.served ?? { key: '', at: 0 }
+      // The stored answer belongs to the session that asked for it: another session in
+      // the same tab must not be answered with it (and cannot, since the key carries
+      // the session). "force" means the caller decided this question is new (the model
+      // or the language changed), so a hydrated answer may not stand in for it either.
       const servedKey = live.sessionId + "|" + key
-      // "force" means the caller decided this question is new (the model or the
-      // language changed), so a hydrated answer may not stand in for it.
-      if (!force && served.key === servedKey && now - served.at < SERVED_TTL_MS) {
+      if (!force && !explicit && served.key === servedKey && now - served.at < SERVED_TTL_MS) {
         effects.push({ type: 'report', name: 'reuse', detail: 'store' })
         return stop('G3')
       }
@@ -88,7 +95,7 @@
       } else {
         if (live.running === true) return stop('G5a')
         if (draftNow.trim().length < MIN_DRAFT_CHARS) return stop('G5b')
-        if (input?.dismissed != null && input.dismissed === draftNow) return stop('G5c')
+        if (!explicit && input?.dismissed != null && input.dismissed === draftNow) return stop('G5c')
         const stored = input?.stored ?? null
         if (stored !== null && stored.phase === 'loading' && stored.request !== null && stored.request !== undefined && inFlightCovers(stored.request.draft, draftNow)) {
           effects.push({ type: 'report', name: 'reuse', detail: 'in-flight' })
@@ -152,14 +159,145 @@
     }
 
     /**
+     * The three composer shortcuts, stored as canonical chords and shown verbatim in
+     * the settings panel. `Esc` (not `Escape`) because that is what the UI has always
+     * called it; the parser accepts both spellings.
+     */
+    const DEFAULT_KEYS = Object.freeze({ accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' })
+    const HOTKEY_MODIFIERS = Object.freeze(['Ctrl', 'Alt', 'Shift', 'Meta'])
+    /**
+     * Keys that never type text, so binding one without a modifier cannot break the
+     * composer. Any other key needs Ctrl/Alt/Meta: Shift alone still produces a
+     * character, which is exactly what must not be swallowed while typing.
+     */
+    const HOTKEY_BARE_KEYS = Object.freeze([
+      'Tab', 'Esc', 'Backspace', 'Delete', 'Insert',
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
+      'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+    ])
+    const KEY_ALIASES = Object.freeze({
+      escape: 'Esc', esc: 'Esc', tab: 'Tab', enter: 'Enter', return: 'Enter',
+      space: 'Space', spacebar: 'Space',
+      backspace: 'Backspace', delete: 'Delete', del: 'Delete', insert: 'Insert', ins: 'Insert',
+      up: 'ArrowUp', arrowup: 'ArrowUp', down: 'ArrowDown', arrowdown: 'ArrowDown',
+      left: 'ArrowLeft', arrowleft: 'ArrowLeft', right: 'ArrowRight', arrowright: 'ArrowRight',
+      home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown',
+    })
+
+    /** One non-modifier key, in the spelling the settings panel shows. */
+    function normalizeHotkeyKey(value) {
+      if (typeof value !== 'string') return null
+      if (value === ' ') return 'Space'
+      const raw = value.trim()
+      if (raw === '') return null
+      if (raw.length === 1) return /[a-z]/i.test(raw) ? raw.toUpperCase() : raw
+      const alias = KEY_ALIASES[raw.toLowerCase()]
+      if (alias !== undefined) return alias
+      if (/^f(?:[1-9]|1[0-2])$/i.test(raw)) return `F${raw.slice(1)}`
+      return null
+    }
+
+    /**
+     * A chord as { key, ctrl, alt, shift, meta }, or null when it is malformed.
+     * Exactly one non-modifier key is required: "Ctrl" alone is not a shortcut.
+     */
+    function parseHotkey(value) {
+      if (typeof value !== 'string') return null
+      const parts = value.split('+').map((part) => part.trim()).filter((part) => part !== '')
+      if (parts.length === 0) return null
+      const parsed = { key: '', ctrl: false, alt: false, shift: false, meta: false }
+      for (const part of parts) {
+        const modifier = HOTKEY_MODIFIERS.find((name) => name.toLowerCase() === part.toLowerCase())
+        if (modifier !== undefined) {
+          parsed[modifier.toLowerCase()] = true
+          continue
+        }
+        const key = normalizeHotkeyKey(part)
+        if (key === null || parsed.key !== '') return null
+        parsed.key = key
+      }
+      return parsed.key === '' ? null : parsed
+    }
+
+    /** Deterministic spelling: modifiers in Ctrl, Alt, Shift, Meta order. */
+    function formatHotkey(parsed) {
+      const parts = []
+      for (const name of HOTKEY_MODIFIERS) if (parsed[name.toLowerCase()] === true) parts.push(name)
+      parts.push(parsed.key)
+      return parts.join('+')
+    }
+
+    /** "ctrl + shift + space" -> "Ctrl+Shift+Space"; null when unusable. */
+    function normalizeHotkey(value) {
+      const parsed = parseHotkey(value)
+      return parsed === null ? null : formatHotkey(parsed)
+    }
+
+    /** The key a KeyboardEvent carries, normalised the same way as stored chords. */
+    function keyFromEvent(event) {
+      if (event === null || typeof event !== 'object') return null
+      if (typeof event.key !== 'string' || event.key === '') return null
+      return normalizeHotkeyKey(event.key)
+    }
+
+    /** The chord a keydown represents, or null for a modifier-only press. */
+    function hotkeyFromEvent(event) {
+      const key = keyFromEvent(event)
+      if (key === null) return null
+      return normalizeHotkey(formatHotkey({
+        key,
+        ctrl: event.ctrlKey === true,
+        alt: event.altKey === true,
+        shift: event.shiftKey === true,
+        meta: event.metaKey === true,
+      }))
+    }
+
+    /**
+     * Whether this keydown is the recorded chord. Modifiers must match exactly:
+     * a bare "Tab" binding must not fire on Shift+Tab, which belongs to the host.
+     */
+    function eventMatchesHotkey(event, value) {
+      const parsed = parseHotkey(value)
+      if (parsed === null || event === null || typeof event !== 'object') return false
+      if ((event.ctrlKey === true) !== parsed.ctrl) return false
+      if ((event.altKey === true) !== parsed.alt) return false
+      if ((event.shiftKey === true) !== parsed.shift) return false
+      if ((event.metaKey === true) !== parsed.meta) return false
+      const key = keyFromEvent(event)
+      return key !== null && key.toLowerCase() === parsed.key.toLowerCase()
+    }
+
+    /**
+     * Whether a chord can be saved without hijacking ordinary typing. A printable
+     * key, Space or Enter needs Ctrl/Alt/Meta; function and navigation keys do not.
+     */
+    function isSafeHotkey(value) {
+      const parsed = parseHotkey(value)
+      if (parsed === null) return false
+      const printable = Array.from(parsed.key).length === 1 || parsed.key === 'Space' || parsed.key === 'Enter'
+      if (printable) return parsed.ctrl || parsed.alt || parsed.meta
+      return HOTKEY_BARE_KEYS.includes(parsed.key)
+    }
+
+    /**
      * Tab accepts, but only the bare key: Shift+Tab, Alt+Tab and any Ctrl/Meta combo
      * belong to the host's focus navigation. Without an escape hatch a keyboard user
-     * would have to dismiss the suggestion to move focus at all.
+     * would have to dismiss the suggestion to move focus at all. Kept as the named
+     * default so the rule survives a configurable accept key.
      */
     function isAcceptKey(event) {
-      if (event === null || typeof event !== 'object') return false
-      if (event.key !== 'Tab') return false
-      return event.shiftKey !== true && event.altKey !== true && event.ctrlKey !== true && event.metaKey !== true
+      return eventMatchesHotkey(event, DEFAULT_KEYS.accept)
+    }
+
+    /**
+     * What a manual keypress asks for. An empty composer has nothing to continue,
+     * so the only useful question there is the next-message prediction; anything
+     * else is a completion. Pure, so the routing is testable without a DOM.
+     */
+    function manualAsk(draft) {
+      const text = typeof draft === 'string' ? draft : ''
+      return text.trim() === '' ? { mode: 'next', draft: '' } : { mode: 'compose', draft: text }
     }
 
     /** 1234 -> "1.2k", 1200000 -> "1.2M". Below 1000 stays exact. */
@@ -229,11 +367,13 @@
       // arriving; the flag lives here because every paint path goes through it.
       let suppressRewrites = false
       // The streak lives here too: the ignore sites are spread across sibling hooks
-      // that share nothing but this store.
+      // that share nothing but this store. The limit is a setting now (off / 1 / 2);
+      // 0 means never, and the default is the measured single ignore.
       let allowSuppress = true
+      let ignoreLimit = IGNORE_STREAK_LIMIT
       let ignoredStreak = 0
       const recomputeSuppress = () => {
-        suppressRewrites = allowSuppress && ignoredStreak >= IGNORE_STREAK_LIMIT
+        suppressRewrites = allowSuppress && ignoreLimit > 0 && ignoredStreak >= ignoreLimit
       }
       // True while the current stream is buffered instead of painted: the mode only
       // arrives with the `start` frame, and half a rewrite on screen is worse than a
@@ -312,8 +452,11 @@
         subscribe: store.subscribe,
         /** The identity of the question about to be asked. */
         newRequest,
-        setSuppressRewrites: (flag) => {
-          allowSuppress = flag !== false
+        /** Off (0), pause after one ignore (1), or after two (2). */
+        setIgnoreLimit: (limit) => {
+          const value = Number(limit)
+          ignoreLimit = value === 0 ? 0 : value >= 2 ? 2 : 1
+          allowSuppress = ignoreLimit > 0
           recomputeSuppress()
         },
         /** A suggestion was shown and thrown away. */
@@ -333,7 +476,7 @@
           recomputeSuppress()
         },
         /** What the suppression rule is currently doing, for the dock-state beacon. */
-        suppressState: () => ({ on: suppressRewrites, streak: ignoredStreak, allow: allowSuppress }),
+        suppressState: () => ({ on: suppressRewrites, streak: ignoredStreak, allow: allowSuppress, limit: ignoreLimit }),
         /** True once, if the last finished stream was withheld on purpose. */
         takeSuppressed: () => {
           const was = lastSuppressed
