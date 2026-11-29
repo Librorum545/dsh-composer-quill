@@ -330,6 +330,22 @@ const SECRET_PATTERNS = [
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted slack token]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted jwt]'],
   [/\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi, 'Bearer [redacted]'],
+  // Connection strings carry a password in the userinfo part; the whole DSN goes.
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@[^\s]+/gi, '[redacted dsn]'],
+  // `password: hunter2`, `DB_SECRET=hunter2`, `api_key = abc…`: the value, not the name.
+  [
+    /\b[A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key)\b\s*[:=]\s*["']?[^\s"',;]{6,}/gi,
+    '[redacted secret]',
+  ],
+  // Header lines copied out of a proxy log or a request dump.
+  [/\b(?:authorization|cookie|set-cookie|x-api-key)\s*:\s*[^\n]{6,}/gi, '[redacted header]'],
+  // Long base64 blobs (a pasted key, a blob body). A run only counts when it looks
+  // like encoded bytes — mixed case *and* a digit — so a long Chinese sentence, a
+  // repeated filler character or a lowercase word is left alone.
+  [
+    /[A-Za-z0-9+/]{40,}={0,2}/g,
+    (match) => (/[a-z]/.test(match) && /[A-Z]/.test(match) && /[0-9]/.test(match) ? '[redacted blob]' : match),
+  ],
 ]
 
 /**
@@ -1715,15 +1731,18 @@ function scheduleUsageFlush() {
 }
 
 /** Flush with temp + rename, so a kill cannot leave half a JSON behind. */
-async function flushUsage() {
+async function flushUsage(options = {}) {
   if (usageLedger.dirty !== true) return false
+  const force = options?.force === true
   usageLedger.dirty = false
   const target = usageLedgerPath()
   // Another process may hold a longer history for the same counter (they used to write
   // to different directories). Replacing it with a smaller one is how 360 calls vanished.
   try {
     const onDisk = JSON.parse(await readFileAsync(target, 'utf8'))
-    if ((onDisk?.lifetime?.calls ?? 0) > (usageLedger.data?.lifetime?.calls ?? 0)) {
+    // `force` is for a deliberate reset: merging the old counters back is exactly
+    // what made "clear usage" return 200 and change nothing.
+    if (!force && (onDisk?.lifetime?.calls ?? 0) > (usageLedger.data?.lifetime?.calls ?? 0)) {
       trace('usage-ledger-kept', {
         disk: onDisk.lifetime.calls,
         memory: usageLedger.data?.lifetime?.calls ?? 0,
@@ -1924,7 +1943,7 @@ async function ask(ctx, session, events, system, prompt, signal, onDelta, mode =
     return out
   }
 
-  const cap = capFor(mode, effort)
+  let cap = capFor(mode, effort)
   let attempt
   const effortToSend = effort === REASONING_EFFORT_OFF || effort === undefined ? REASONING_EFFORT_OFF : effort
   const looksLikeEffortRefusal = (message) => /reasoning|effort|unsupported|invalid/i.test(message)
@@ -1967,6 +1986,20 @@ async function ask(ctx, session, events, system, prompt, signal, onDelta, mode =
     attempt = effortRefusals.has(modelId)
       ? await runStream({ maxTokens: bigger })
       : await runStream({ reasoningEffort: effort, maxTokens: bigger })
+  }
+  if (attempt.finish?.kind === 'max-tokens' && attempt.text.trim() !== '') {
+    // A half sentence used to be delivered as if it were finished: the composer would
+    // offer to paste a suggestion that stops mid-word. Ask once more with room and keep
+    // the longer answer; the trace records the case either way.
+    trace('answer-cut-by-budget', { model: route.model, maxTokens: cap, chars: attempt.text.length })
+    const bigger = Math.min(cap * 2, MAX_BUDGET_TOKENS)
+    const retry = effortRefusals.has(modelId)
+      ? await runStream({ maxTokens: bigger })
+      : await runStream({ reasoningEffort: effort, maxTokens: bigger })
+    if (retry.text.trim() !== '' && retry.finish?.kind !== 'error') {
+      attempt = retry
+      cap = bigger
+    }
   }
   text = attempt.text
   finish = attempt.finish
@@ -3089,8 +3122,8 @@ async function handleUsage(token, req, res) {
       }
       if (body?.reset === true) {
         resetUsage()
-        await flushUsage()
-        respond(res, 200, { ok: true, ...usageSnapshot({}) })
+        const cleared = await flushUsage({ force: true })
+        respond(res, 200, { ok: cleared, reset: true, ...usageSnapshot({}) })
         return
       }
     }
