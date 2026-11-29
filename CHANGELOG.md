@@ -17,6 +17,9 @@
 - 发布工作流补了两道结构性护栏：`concurrency: publish-${{ github.ref }}` 且 `cancel-in-progress: false`（正在跑的发布会把下一次排队，而不是被它顶掉——npm 那边的写入不会回滚，被取消的那次只会留下一个「已取消」）；发布 job 挂在 `environment: npm-publish` 下（今天没有任何规则，只是先有名字与链接，将来要加「需要人工批准」时不用再改文件）。
 - CI 有了缓存：两个 job 的 `setup-node` 都带 `cache: npm` 与 `cache-dependency-path`（根目录与 `dev/harness/` 两份 lockfile，否则模拟器的依赖变更会被旧缓存盖住）；`setup-python` 带 `cache: pip`；Chromium 单独用 `actions/cache` 缓存 `~/.cache/ms-playwright`，key 是 `dev/requirements.txt` 的哈希——playwright 版本钉住即浏览器版本钉住。实测两次连续运行：冷的那次日志里有 23 行 Chromium 下载进度（`Downloading Chromium 130.0.6723.31`），热的那次**一行都没有**，说明浏览器确实来自缓存；但这一步的墙钟时间没变好（32s → 37s），因为 `pip install` 与 `--with-deps` 的 apt 依赖每次都跑，下载只占其中二十来秒。保留缓存是为了省那 120 MB 下载与 CDN 抖动的风险，不是为了缩短这一行的时间。
 - 新增六条检查，直接读两个工作流文件断言这些护栏（发布不被取消、部署环境有名有链接、发布用的 npm 是版本号不是 `latest`、测试工作流自己声明只读权限、PR 的旧运行会被取消而 push 不会、依赖与浏览器有缓存）。五处变异各自打红：把 `cancel-in-progress` 改成 true、删掉 `environment` 块、把钉住的 npm 换成 `latest`、给测试工作流加 `id-token: write`、删掉浏览器缓存步骤。
+- 三处「测试看起来在测，其实永远不会失败」的地方改成真断言：405 与 401 用例以前只断言「被拒了」，现在断言状态码与 `error.code`（403 或 400 会让调用方去改凭据或改请求体，而不是改方法）；账本保留期用例以前写 `Object.keys(snap.days ?? {}).length <= 1`，而 `usageSnapshot` 根本没有 `days` 字段——它读的是 `undefined`，永远通过；现在断言今天的桶是 20（旧桶确实被丢）并直接驱动 `pruneDays` 边界。S24 的「灰字不消失」以前用两个空字符串也算相等，现在 chip 必须存在且保持同一句。三处变异各自打红。
+- 新增场景 S71 让「重载后 token 仍然有效」第一次有证据：模拟器的 `history`/`usage`/`models` 三条 token-only 路由现在真的会检查 `x-composer-quill-token`（缺失即 401 并计数），场景在重载后断言 401 次数为 0 且 token 路由确实被调用。把 `token()` 改成返回空串，S71 立刻红，连带 S45/S46/S69 一起红——这正是「没有 token 就什么都读不到」的样子。
+- 界面里的连接符也进词表：`glue.label`（中文 `：`、英文 `: `）、`glue.dot`（` · `）与 `usage.line`（`{calls} 次 · … 入 · … 出` / `{calls} calls · … in · … out`）。以前英文界面会看到「3 次 · 8.6k 入」和全角冒号。四条新检查（两个词表键集合相同、`labelLine` 按词表出符号、产物里不再有 `}：${` 与 `} · ${`、`usage.line` 中英不同）在一次变异里全部打红。
 ### 0.33.14
 合并 [#13](https://github.com/yugyq/dsh-composer-quill/pull/13)（Librorum545）：设置面板重排、三个快捷键可录制、忽略次数可选 0/1/2，以及手动快捷键的两个真 bug。
 

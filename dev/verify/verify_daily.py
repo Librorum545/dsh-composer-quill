@@ -776,8 +776,25 @@ def main() -> int:
         )
         record(
             "S24 灰字在 2.4s 内不消失也不重发",
-            later_chip == settled_chip and calls_later - calls_after_settle <= 1,
+            # `later_chip == settled_chip` also held for two empty strings, so a build
+            # that painted nothing passed. The chip has to exist and stay identical.
+            later_chip != "" and later_chip == settled_chip and calls_later - calls_after_settle <= 1,
             f"再次采样 chip={later_chip[:20]!r} 新增请求={calls_later - calls_after_settle}",
+        )
+
+        # ---- S71 重载之后 token 还在：token-only 路由一次 401 都不该有
+        # The page token is injected into the document; a reload asks for a document
+        # that may not carry it. Without the sessionStorage fallback every history and
+        # usage read after Ctrl+R came back 401 and the plugin went blind.
+        page.reload()
+        page.wait_for_function("() => window.__harnessReady === true || window.__harnessError", timeout=15000)
+        page.wait_for_timeout(1500)
+        seen_unauthorized = h("unauthorized()")
+        token_calls = len([c for c in h("calls") if "composer-quill/history" in c["url"] or "composer-quill/usage" in c["url"]])
+        record(
+            "S71 重载后 token 仍然有效",
+            seen_unauthorized == 0 and token_calls >= 1,
+            f"401 次数={seen_unauthorized} token 路由请求={token_calls}",
         )
 
         # ---- S25 频繁取消：模型比重触发更慢时，取消要有界，最后一次仍能出建议
@@ -1826,7 +1843,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 82
+EXPECTED_SCENARIOS = 83
 
 
 if __name__ == "__main__":

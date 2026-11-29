@@ -12,9 +12,19 @@ let composeFailures = 0
 // client does while it waits have to be able to make the fake model that slow.
 let composeTiming = { first: 0, step: 220 }
 window.__harnessAborts = 0
+// A token-only route answers 401 when the page token is missing or stale. Counting
+// those refusals is what lets a scenario prove the client still sends the token after
+// a reload, instead of proving that nothing happened.
+let unauthorized = 0
+const HARNESS_TOKEN = 'harness-token'
 
 window.fetch = async (url, init) => {
   const body = init && init.body ? JSON.parse(init.body) : {}
+  const headers = (init && init.headers) || {}
+  if (/\/composer-quill\/(history|usage|models)/.test(String(url)) && headers['x-composer-quill-token'] !== HARNESS_TOKEN) {
+    unauthorized += 1
+    return { ok: false, status: 401, json: async () => ({ error: { code: 'unauthorized' } }) }
+  }
   // A cancelled request is exactly what the tuning is about. The client cancels by
   // dropping the response body, so the count lives on the stream (see `cancel()`);
   // an aborted signal is counted at the same place, once.
@@ -244,6 +254,12 @@ const labels = {
   'hint.keys': '{accept} 采纳 · {dismiss} 关闭 · {manual} 手动',
   'hint.busy': '回答中 · 建议暂停',
   'hint.position': '第 {index}/{total} 条，←/→ 切换',
+  'glue.label': '{label}：{value}',
+  'glue.dot': ' · ',
+  'usage.line': '{calls} 次 · {input} 入 · {output} 出 · {cost}',
+  'usage.uncosted': '未计价',
+  'usage.price': '按价目',
+  'usage.holidayNote': '节假日按工作日计价',
   'status.prefix': '建议：',
   'settings.title': '续笔',
 }
@@ -687,6 +703,10 @@ async function main() {
     aborts: () => window.__harnessAborts,
     resetMetrics() {
       window.__harnessAborts = 0
+      unauthorized = 0
+    },
+    unauthorized() {
+      return unauthorized
     },
     accept(shift = false) {
       editor.focus()

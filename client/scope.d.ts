@@ -38,6 +38,8 @@ declare function composeVisible(input: any): boolean
 declare function nextAskForAttachments(input: any): boolean
 declare function closeOnEscape(input: any): boolean
 /** What a number input commits: the draft as typed, bounded to the field's range. */
+declare function labelLine(t: (key: string) => string, label: string, value: string): string
+
 declare function boundedNumber(draft: string, fallback: number, min: number, max: number): number
 declare function historyRetryDelay(attempt: number): number | null
 declare function learningMatches(shown: { text?: string } | null | undefined, accepted: string): boolean

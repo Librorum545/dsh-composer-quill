@@ -145,6 +145,11 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.language.auto': '跟随系统',
       'settings.learning': '采纳反馈',
       'settings.learningEmpty': '还没有样本（采纳 / 忽略都会计入）',
+      // The glue between two pieces of text is language too: an English reader should
+      // not get a full-width colon, and a Chinese reader should not get "calls".
+      'glue.label': '{label}：{value}',
+      'glue.dot': ' · ',
+      'usage.line': '{calls} 次 · {input} 入 · {output} 出 · {cost}',
     }
     const en = {
       'hint.accept': 'Press {key} to accept',
@@ -226,6 +231,17 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.language.auto': 'Follow system',
       'settings.learning': 'Acceptance feedback',
       'settings.learningEmpty': 'no samples yet (accepting or ignoring both count)',
+      'glue.label': '{label}: {value}',
+      'glue.dot': ' · ',
+      'usage.line': '{calls} calls · {input} in · {output} out · {cost}',
+    }
+
+    /**
+     * 'label：value' in the active language. The colon is part of the dictionary, so
+     * an English session gets 'label: value' instead of a full-width colon.
+     */
+    function labelLine(t, label, value) {
+      return t('glue.label').replace('{label}', String(label)).replace('{value}', String(value))
     }
 
     /**

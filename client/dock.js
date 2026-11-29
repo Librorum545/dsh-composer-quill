@@ -504,7 +504,7 @@
 
       if (!enabled) return null
       const position = nextActive && items.length > 1
-        ? ` · ${t('hint.position').replace('{index}', String(state.index + 1)).replace('{total}', String(items.length))}`
+        ? `${t('glue.dot')}${t('hint.position').replace('{index}', String(state.index + 1)).replace('{total}', String(items.length))}`
         : ''
       // The idle hint names the chords actually in force, not the factory defaults.
       const activeKeys = settings.keys ?? DEFAULT_KEYS
@@ -616,7 +616,11 @@
       h('span', { style: { color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontVariantNumeric: 'tabular-nums' } },
         bucket === null || bucket === undefined
           ? '—'
-          : `${bucket.calls} 次 · ${formatTokens(bucket.input)} 入 · ${formatTokens(bucket.output)} 出 · ${formatCost(bucket.costMicro, rate)}`))
+          : t('usage.line')
+            .replace('{calls}', String(bucket.calls))
+            .replace('{input}', formatTokens(bucket.input))
+            .replace('{output}', formatTokens(bucket.output))
+            .replace('{cost}', formatCost(bucket.costMicro, rate))))
 
       if (snap === null) {
         return h('div', {
@@ -639,11 +643,11 @@
       ...rows,
       uncosted > 0
         ? h('div', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', marginTop: '2px' } },
-          `${t('usage.uncosted')}：${uncosted}`)
+          labelLine(t, t('usage.uncosted'), uncosted))
         : null,
       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', marginTop: '6px' } },
         h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' } },
-          `${t('usage.price')} ${snap.price?.asOf ?? ''} · ${t('usage.holidayNote')}`),
+          `${t('usage.price')} ${snap.price?.asOf ?? ''}${t('glue.dot')}${t('usage.holidayNote')}`),
         h('button', {
           type: 'button',
           'data-composer-quill': 'usage-reset',
@@ -710,7 +714,7 @@
           options.push(h('option', {
             key: `${provider.id}::${model.id}`,
             value: `${provider.id}::${model.id}`,
-          }, `${provider.name} · ${model.name}`))
+          }, `${provider.name}${t('glue.dot')}${model.name}`))
         }
       }
 
@@ -810,7 +814,7 @@
           ref: buttonRef,
           type: 'button',
           'data-composer-quill': `settings-key-${field}`,
-          'aria-label': `${label}：${recording ? t('settings.keys.listening') : value}`,
+          'aria-label': labelLine(t, label, recording ? t('settings.keys.listening') : value),
           title: recording ? t('settings.keys.listening') : t('settings.keys.recordHint'),
           onClick: () => {
             if (recording) {

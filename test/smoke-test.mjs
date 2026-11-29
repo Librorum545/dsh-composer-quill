@@ -1405,7 +1405,7 @@ const props = (overrides = {}) => {
     session: { sessionId: 's-ident', running: false },
     input: { draft: '' },
     inputActions: { insertText: () => true, setDraft: () => true, captureInsertion: () => ({ draftRev: 0 }) },
-    t: (key) => key,
+    t: (key) => ({ 'glue.label': '{label}: {value}', 'glue.dot': ' · ' }[key] ?? key),
     ...face,
     ...overrides,
   }
@@ -2014,7 +2014,7 @@ check('a stored model route survives only when it is complete', () => {
 
 check('settings row leads with the keyboard group and drops the old subtitle', () => {
   const tree = unwrap(entryOf('settings.section').component({
-    t: (key) => key,
+    t: (key) => ({ 'glue.label': '{label}: {value}', 'glue.dot': ' · ' }[key] ?? key),
     config: {
       subscribe: () => () => {},
       getSnapshot: () => ({
@@ -2077,7 +2077,7 @@ const propsOf = (node, marker) => {
 
 check('every settings control is the same width as the right-hand column', () => {
   const tree = unwrap(entryOf('settings.section').component({
-    t: (key) => key,
+    t: (key) => ({ 'glue.label': '{label}: {value}', 'glue.dot': ' · ' }[key] ?? key),
     config: {
       subscribe: () => () => {},
       getSnapshot: () => ({
@@ -3377,17 +3377,23 @@ group('host: preflight')
   }
   const token = 'the-real-token'
 
-  check('a non-POST is refused with 405', () => {
+  check('a non-POST is refused with 405, not with a generic refusal', () => {
     const { seen, res } = answer()
     const ok = api.preflight({ method: 'GET', headers: {} }, res, token, { label: 'predict' })
     assert.equal(ok, false)
     assert.equal(seen.headers.allow, 'POST')
+    // The status code is the contract: 403 or 400 here would tell a caller to
+    // authenticate or to fix its body instead of its method.
+    assert.equal(res.statusCode, 405)
+    assert.equal(JSON.parse(String(seen.body)).error.code, 'method-not-allowed')
   })
 
-  check('a POST without a token is refused', () => {
-    const { res } = answer()
+  check('a POST without a token is refused with 401', () => {
+    const { seen, res } = answer()
     const ok = api.preflight({ method: 'POST', headers: {} }, res, token, { label: 'predict' })
     assert.equal(ok, false)
+    assert.equal(res.statusCode, 401)
+    assert.equal(JSON.parse(String(seen.body)).error.code, 'unauthorized')
   })
 
   check('the token opens the route', () => {
@@ -3429,6 +3435,8 @@ group('client: a11y')
     'hint.error': '建议失败',
     'status.prefix': '建议：',
     'hint.pending': '补写中…',
+    'glue.label': '{label}：{value}',
+    'glue.dot': ' · ',
   }[key] ?? key)
 
   check('a failure is announced with its reason', () => {
@@ -3738,7 +3746,7 @@ group('client: keys')
 group('host: usage')
 
 {
-  const { noteUsage, usageSnapshot, resetUsage, estimateCost, isPeak } = host.__test
+  const { noteUsage, usageSnapshot, resetUsage, estimateCost, isPeak, pruneDays, dayKey } = host.__test
 
   check('a call lands in lifetime, mode, model and the day bucket', () => {
     resetUsage()
@@ -3840,7 +3848,14 @@ group('host: usage')
     noteUsage({ mode: 'compose', model: 'deepseek-flash', usage: { inputTokens: 20 } })
     const snap = usageSnapshot({})
     assert.equal(snap.lifetime.input, 30)
-    assert.equal(Object.keys(snap.days ?? {}).length <= 1, true)
+    // The snapshot has no `days` field, so the old `Object.keys(snap.days).length
+    // <= 1` could never fail — it read `undefined` and passed on 0. Today's bucket
+    // proves the drop happened, and pruneDays is exercised directly for the edge.
+    assert.equal(snap.today.input, 20)
+    const today = dayKey(Date.now())
+    const data = { days: { [dayKey(old)]: { input: 10 }, [today]: { input: 20 } } }
+    pruneDays(data)
+    assert.deepEqual(Object.keys(data.days), [today])
   })
 
   check('peak hours are 01-04 and 06-10 UTC on weekdays', () => {
@@ -5076,6 +5091,37 @@ group('host: attachments')
     assert.equal(/~\/\.cache\/ms-playwright/.test(yaml), true)
   })
 
+
+group('client: the glue between two pieces of text is language too')
+
+{
+  const api = moduleExports.__test
+  const shipped = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+
+  check('both dictionaries carry the same keys', () => {
+    // A key in one language and not the other renders as the raw key in the other.
+    assert.deepEqual(Object.keys(api.zh).sort(), Object.keys(api.en).sort())
+  })
+
+  check('the label glue follows the dictionary, not the source', () => {
+    const fake = (key) => ({ 'glue.label': '{label}：{value}' }[key])
+    assert.equal(api.labelLine(fake, '建议失败', '超时'), '建议失败：超时')
+    const english = (key) => ({ 'glue.label': '{label}: {value}' }[key])
+    assert.equal(api.labelLine(english, 'Load failed', 'HTTP 500'), 'Load failed: HTTP 500')
+  })
+
+  check('a full-width colon is not glued between two fragments in the bundle', () => {
+    // `}：${` and `} · ${` are the two shapes the hard-coded glue used to take.
+    assert.equal(/}\uFF1A\$\{/.test(shipped), false, 'a hard-coded full-width colon is still in client.js')
+    assert.equal(/} \u00B7 \$\{/.test(shipped), false, 'a hard-coded middle dot is still in client.js')
+  })
+
+  check('the usage line says "calls" in English and "次" in Chinese', () => {
+    const fill = (text) => text.replace('{calls}', '3').replace('{input}', '8.6k').replace('{output}', '4.6k').replace('{cost}', '¥0.048')
+    assert.equal(fill(api.zh['usage.line']), '3 次 · 8.6k 入 · 4.6k 出 · ¥0.048')
+    assert.equal(fill(api.en['usage.line']), '3 calls · 8.6k in · 4.6k out · ¥0.048')
+  })
+}
 
 const summary = [
   '',

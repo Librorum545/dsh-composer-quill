@@ -45,7 +45,7 @@
             disabled: running,
             onClick: () => input.onRetry(),
             style: { ...chipStyle, borderStyle: 'dashed', opacity: running ? 0.6 : 0.85, cursor: running ? 'default' : 'pointer' },
-          }, `${t('hint.error')}：${failureText.length > 60 ? `${failureText.slice(0, 60)}…` : failureText} · ${t(running ? 'hint.retrying' : 'hint.retry')}`)
+          }, `${labelLine(t, t('hint.error'), failureText.length > 60 ? `${failureText.slice(0, 60)}…` : failureText)}${t('glue.dot')}${t(running ? 'hint.retrying' : 'hint.retry')}`)
         }
         if (kind === 'empty') {
           return h('span', {
@@ -60,7 +60,7 @@
             title: t('hint.undo'),
             onClick: () => input.onUndo(),
             style: { ...chipStyle, cursor: 'pointer' },
-          }, `${t('hint.accepted')} · ${t('hint.undo')}`)
+          }, `${t('hint.accepted')}${t('glue.dot')}${t('hint.undo')}`)
         }
         if (kind === 'suggestion') {
           return h('button', {
@@ -69,7 +69,7 @@
             title: hintFor(hintKey),
             onClick: () => input.onAccept(),
             style: { ...chipStyle, cursor: 'pointer' },
-          }, `${hintFor(hintKey)}：${statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText}${position}`)
+          }, `${labelLine(t, hintFor(hintKey), statusText.length > 72 ? `${statusText.slice(0, 72)}…` : statusText)}${position}`)
         }
         return h('span', {
           'data-composer-quill': 'dock-hint',

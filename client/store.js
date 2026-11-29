@@ -339,7 +339,7 @@
       const t = input?.t ?? ((key) => key)
       const failure = typeof input?.failure === 'string' ? input.failure : ''
       const status = typeof input?.status === 'string' ? input.status : ''
-      if (failure !== '') return `${t('hint.error')}：${failure.slice(0, 80)}`
+      if (failure !== '') return labelLine(t, t('hint.error'), failure.slice(0, 80))
       if (status !== '') return `${t('status.prefix')}${status.slice(0, 60)}`
       if (input?.busy === true) return t('hint.pending')
       return ''
