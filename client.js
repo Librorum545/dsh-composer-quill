@@ -2216,6 +2216,8 @@ const COVERED_DEBOUNCE_MS = 1200
         const style = textEl === null ? null : getComputedStyle(textEl)
         const textRect = textEl === null ? null : textEl.getBoundingClientRect()
         const editorRect = editor === null ? null : editor.getBoundingClientRect()
+        // 宿主只把 detail 留 400 字符（index.js 的 beacon 路由），所以这里只写
+        // 排障真的要看的字段：位置、灰字高度、以及撑高有没有被宿主挡回来。
         return {
           editorFound: editor !== null,
           mounted: host !== null && host.isConnected,
@@ -2223,23 +2225,15 @@ const COVERED_DEBOUNCE_MS = 1200
             x: Math.round(editorRect.x), y: Math.round(editorRect.y),
             w: Math.round(editorRect.width), h: Math.round(editorRect.height),
           },
-          textRect: textRect === null ? null : {
-            x: Math.round(textRect.x), y: Math.round(textRect.y),
-            w: Math.round(textRect.width), h: Math.round(textRect.height),
-          },
           clip: (() => {
             const box = clipBox()
             return { left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), bottom: Math.round(box.bottom) }
-            })(),
+          })(),
           maxHeight: style === null ? null : style.maxHeight,
-          minHeight: (() => { const editor = editorEl(); return editor === null ? null : editor.style.minHeight || '(none)' })(),
           ghostHeight: textEl === null ? null : textEl.scrollHeight,
-          grownTo: (() => { const editor = editorEl(); return editor === null ? null : editor.style.minHeight || '(none)' })(),
+          // grownTo 就是当前 min-height：撑高生效时它会等于灰字需要的总高度。
+          grownTo: (() => { const node = editorEl(); return node === null ? null : node.style.minHeight || '(none)' })(),
           growBlocked,
-          overflow: style === null ? null : style.overflow,
-          color: style === null ? null : style.color,
-          opacity: style === null ? null : style.opacity,
-          display: style === null ? null : style.display,
           caret: (() => {
             const rect = caretRect()
             return rect === null ? null : { left: Math.round(rect.left), top: Math.round(rect.top), h: Math.round(rect.height) }
