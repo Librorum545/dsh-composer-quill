@@ -29,7 +29,7 @@
 - `settings.section.icon` —— 那一行的图标（id 必须与分节 id 一致，否则不渲染）
 - `createGhostStore()` —— 建议状态机
 - `createGhostLayer()` —— 建议层，嵌在输入框内，随宿主裁切
-- `localStorage` —— 建议持久化与设置
+- `localStorage` —— 建议持久化与设置（含三个可录制的按键和「忽略次数」）
 
 补写的 prompt 只有一份（`composePrompt()` / `buildShortDraftPrompt()` / `sentencePrompt()`），与传输方式无关；`composePlan()` 一处决定用哪份提示词、多少输出预算、多大的上下文窗口、尾巴最短几个字。SSE 与 JSON 两条路径都读它，所以同一个草稿在两条路上是同一个问题、同一份预算。
 

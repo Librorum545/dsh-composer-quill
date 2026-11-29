@@ -9,7 +9,7 @@
 dsh-composer-quill/
 ├── index.js            宿主：五条路由、缓存、模型调用、SSE
 ├── client.js           浏览器产物（自动生成，不要手改）
-├── client/             浏览器源码（八段，共用同一个闭包）
+├── client/             浏览器源码（九段，共用同一个闭包）
 │   ├── wrapper.js      `__ModuleLoader__.load({...})` 外壳 + `/* @@CLIENT_BODY@@ */`
 │   ├── prelude.js      常量、文案、token、HTTP 与 SSE 客户端
 │   ├── store.js        快照 store、闸门、dock 记账、建议状态机
@@ -35,7 +35,7 @@ dsh-composer-quill/
 └── icon.svg
 ```
 
-`client.js` 是产物：宿主只服务「一个包一个 bundle」，包内 chunk 是构建器协议，押在上面不划算；`dev/tools/build-client.mjs` 做纯拼接（八段共用同一个闭包，语义与拆之前逐字节一致）。改了 `client/` 必须：
+`client.js` 是产物：宿主只服务「一个包一个 bundle」，包内 chunk 是构建器协议，押在上面不划算；`dev/tools/build-client.mjs` 做纯拼接（九段共用同一个闭包，语义与拆之前逐字节一致）。改了 `client/` 必须：
 
 ```bash
 npm run build:client     # 重写 client.js
@@ -105,12 +105,14 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。156 条用例分二十组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。208 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
 - **host: routes and streaming** — 鉴权矩阵、SSE 帧时序、缓存命中、单飞、日志轮转、状态目录规则
 - **client: factory, slots, requests** — 工厂与两个 slot、`followRemainder`、建议持久化、回合计数
+- **client: keyboard shortcuts** — 三个默认按键的规范化、录制安全（裸可打印键被拒）、按键与事件的精确匹配、手动触发在空/非空草稿下的分流
+- **client: gates** — 闸门顺序与 `explicit`（手动覆盖 Esc）只放行手动，不绕过会话/退避/回合中的保护
 - **client: audit findings** — 采纳反馈重排、切会话复用、abort 监听器泄漏等审计结论
 
 每行结尾带耗时，失败会在最后汇总点名；`ALL CHECKS PASSED` 是唯一通过标志。
