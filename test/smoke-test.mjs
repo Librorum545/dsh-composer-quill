@@ -4496,6 +4496,50 @@ group('host: stream telemetry')
     assert.equal(restatesDraft('好', '好'), true)
   })
 
+  check('a rewrite has to change something worth showing, not just the punctuation', () => {
+    const { repeatedRewrite, changeKindOf, similarityOf, parseComposed } = host.__test
+    const long =
+      '把部署日志里所有 409 的行挑出来，按时间顺序排好，再标出第一次失败的那一行，最后按服务分组统计一遍，给一段能贴进事故报告的结论。'
+    // Same words, one punctuation mark swapped: identical content, so no rule can
+    // tell it apart from the draft itself. This is the row #14 evidence 1 fell in.
+    assert.equal(changeKindOf('这段日志要按时间排', '这段日志要按时间排'), 'marks')
+    assert.equal(repeatedRewrite(long, long.replace('，', '；'))?.kind, 'marks', 'a punctuation-only rewrite is a marks edit')
+    // A 19-character draft is a different story: fixing its punctuation is a real
+    // request, and the guard must not touch it.
+    assert.equal(repeatedRewrite('帮我看下这个报错！', '帮我看下这个报错。'), null, 'short drafts may be re-punctuated')
+    // One word replaced, same length: the same sentence in other clothes.
+    assert.equal(repeatedRewrite(long, long.replace('统计', '汇总'))?.kind, 'swap')
+    // A four-character clause appended to a 60-character draft adds nothing.
+    const clause = repeatedRewrite(long, `${long}并抄送。`)
+    assert.equal(clause?.kind, 'clause', 'a appended clause is a clause edit')
+    assert.equal(typeof clause?.similarity, 'number', 'the rejection carries its number')
+    // A real addition stays a suggestion: 40 new characters on a 60-character draft.
+    assert.equal(
+      repeatedRewrite(long, `${long}另外请把每一条的耗时和重试次数补上，按服务的 p95 排序，并把超过阈值的单独列一节。`),
+      null,
+      'a rewrite that adds a paragraph is worth showing',
+    )
+    // The same table through the product entry point: `parseComposed` returns null,
+    // and the caller learns why instead of guessing.
+    const { parseComposeReply } = host.__test
+    const note = {}
+    assert.equal(parseComposeReply(`REWRITE: ${long.replace('，', '；')}`, long, { note }), null, 'marker path rejects')
+    assert.equal(note.reason, 'rewrite-restates-draft')
+    assert.equal(note.kind, 'marks')
+    assert.equal(parseComposeReply(`REWRITE: ${long.replace('统计', '汇总')}`, long), null, 'one word is not a rewrite')
+    // The short-draft case has to survive the same entry point, marker included.
+    assert.equal(parseComposeReply('REWRITE: 帮我看下这个报错。', '帮我看下这个报错！')?.mode, 'full')
+    // The knobs are meant to be tuned, so pin their *order* rather than their values:
+    // a bigger edit has to be more similar before it counts as "the same message".
+    const { REWRITE_GUARD_SIMILARITY: limits, REWRITE_GUARD_MIN_DRAFT: floor } = host.__test
+    assert.equal(limits.marks < limits.swap && limits.swap < limits.clause, true, 'marks < swap < clause')
+    assert.equal(floor > 0 && floor < 200, true, 'the draft floor stays a plausible length')
+    // Similarity is the yardstick the table is keyed on, so pin its ends.
+    assert.equal(similarityOf('统计一遍', '统计一遍'), 1)
+    assert.equal(similarityOf('统计一遍', '完全不同'), 0)
+    assert.equal(similarityOf('ab', 'ab') > similarityOf('ab', 'abc'), true)
+  })
+
   check('the bare word nothing is a skip, not a suggestion', () => {
     const { isSkipWord } = host.__test
     for (const word of ['nothing', 'nothing.', 'NOTHING', 'none', 'skip', '  noop ', '不需要', '无需修改']) {

@@ -87,6 +87,32 @@ const MIN_TAIL_DRAFT_CHARS = 4
  */
 const ECHO_MIN_CHARS = 2
 const ECHO_MAX_CHARS = 8
+/**
+ * The rewrite guard (issue #17). One threshold cannot separate "the user asked me
+ * to fix the punctuation" from "the model wrote my sentence again", because the
+ * same similarity means different things at different lengths. So the decision is
+ * keyed by the *kind* of edit and only applies once the draft is long enough to
+ * owe the user new content. Similarity is the Dice coefficient over character
+ * bigrams of the content alone (letters and digits), which makes "only punctuation
+ * differs" and "identical" the same measurement.
+ *
+ * Below `MIN_DRAFT` content characters every edit is allowed: re-punctuating a
+ * 19-character message is a real request.
+ */
+const REWRITE_GUARD_MIN_DRAFT = 40
+/** A differing span of at most this many characters in, and out, is one word swapped. */
+const REWRITE_GUARD_SWAP_SPAN = 4
+/** A clause that adds fewer content characters than this adds nothing worth showing. */
+const REWRITE_GUARD_CLAUSE_ADDED = 3
+/** Per kind: the similarity at or above which the rewrite is the draft again. */
+const REWRITE_GUARD_SIMILARITY = {
+  /** Same words, only punctuation or list markers differ: content is identical. */
+  marks: 0.8,
+  /** One short span replaced by another of similar size. */
+  swap: 0.85,
+  /** A short clause appended: almost nothing was added. */
+  clause: 0.95,
+}
 const MAX_NORMALIZED_CHARS = 8000
 /**
  * Past this many characters a rewrite is a whole paragraph, so the answer needs the
@@ -1168,6 +1194,78 @@ function restatesDraft(candidate, draft) {
   return Array.from(original).length >= RESTATE_PREFIX_MIN_CHARS && tail.startsWith(original)
 }
 
+/**
+ * A rewrite that only rewords the draft is not a suggestion: shown in the composer
+ * it reads as the user's own sentence written twice.
+ *
+ * The tunables (draft floor, per-kind similarity, span sizes) live in the constants
+ * block at the top of this file, next to `ECHO_MAX_CHARS`, so they can be adjusted
+ * without hunting through the parser.
+ */
+/** Letters and digits only: punctuation, symbols, spaces and list markers drop out. */
+function rewriteContent(text) {
+  return String(text ?? '').replace(/[\s\p{P}\p{S}]/gu, '')
+}
+
+/** Dice coefficient over character bigrams; 1 means the same characters in the same order feel. */
+function similarityOf(left, right) {
+  const a = Array.from(String(left ?? ''))
+  const b = Array.from(String(right ?? ''))
+  if (a.length === 0 || b.length === 0) return a.length === b.length ? 1 : 0
+  if (a.length < 2 || b.length < 2) return a.join('') === b.join('') ? 1 : 0
+  const grams = new Map()
+  for (let i = 0; i + 1 < a.length; i += 1) {
+    const gram = a[i] + a[i + 1]
+    grams.set(gram, (grams.get(gram) ?? 0) + 1)
+  }
+  let shared = 0
+  for (let i = 0; i + 1 < b.length; i += 1) {
+    const gram = b[i] + b[i + 1]
+    const left = grams.get(gram) ?? 0
+    if (left > 0) {
+      grams.set(gram, left - 1)
+      shared += 1
+    }
+  }
+  return (2 * shared) / (a.length - 1 + b.length - 1)
+}
+
+/** What kind of edit turned the draft into the candidate, on content-only text. */
+function changeKindOf(draftText, candidateText) {
+  const a = Array.from(draftText)
+  const b = Array.from(candidateText)
+  if (draftText === candidateText) return 'marks'
+  // Common prefix and suffix bound the differing span without a full alignment.
+  const limit = Math.min(a.length, b.length)
+  let prefix = 0
+  while (prefix < limit && a[prefix] === b[prefix]) prefix += 1
+  let suffix = 0
+  while (suffix < limit - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1
+  const removed = a.length - prefix - suffix
+  const added = b.length - prefix - suffix
+  if (removed === 0 && added >= REWRITE_GUARD_CLAUSE_ADDED) return 'clause'
+  if (removed <= REWRITE_GUARD_SWAP_SPAN && added <= REWRITE_GUARD_SWAP_SPAN) return 'swap'
+  return 'other'
+}
+
+/**
+ * Why a rewrite is really the draft again, or `null` when it is worth showing.
+ * Returns the reason and the numbers, so a rejection can be read instead of guessed.
+ */
+function repeatedRewrite(draft, candidate) {
+  const original = rewriteContent(draft)
+  const next = rewriteContent(candidate)
+  // Content that matches exactly is the `marks` row of the table, not a shortcut
+  // past it: on a long draft a punctuation-only rewrite is still the draft again.
+  if (original === '' || next === '') return null
+  if (Array.from(original).length < REWRITE_GUARD_MIN_DRAFT) return null
+  const kind = changeKindOf(original, next)
+  const similarity = similarityOf(original, next)
+  const limit = REWRITE_GUARD_SIMILARITY[kind]
+  if (limit === undefined || similarity < limit) return null
+  return { reason: 'rewrite-restates-draft', kind, similarity }
+}
+
 /** Split a compose reply into its case: appended tail, or a full rewrite. */
 /**
  * Drop the part of a tail that only repeats the end of the draft.
@@ -1222,7 +1320,7 @@ function parseComposeReply(reply, draft, options = {}) {
     // A rewrite replaces the user's text, so it must be written in that text's
     // language — an English rewrite of a Chinese draft is not usable.
     if (wrongLanguage(rewritten, language)) return null
-    const composed = parseComposed(rewritten, draft)
+    const composed = parseComposed(rewritten, draft, options.note ?? null)
     return composed === null ? null : { mode: 'full', text: composed }
   }
   // With a very short draft the model can only guess; a fragment like "我。" is
@@ -1235,7 +1333,7 @@ function parseComposeReply(reply, draft, options = {}) {
   // tail. Unwrap it; anything else that still starts like JSON is a parse failure
   // and must not reach the composer as literal syntax.
   if (text.startsWith('{') || text.startsWith('[')) {
-    const composed = parseComposed(text, draft)
+    const composed = parseComposed(text, draft, options.note ?? null)
     if (composed === null) return null
     return { mode: 'full', text: composed }
   }
@@ -1256,7 +1354,7 @@ function parseComposeReply(reply, draft, options = {}) {
 }
 
 /** Read the finished-and-tidied message out of a plain-text (or legacy JSON) reply. */
-function parseComposed(reply, draft) {
+function parseComposed(reply, draft, note = null) {
   if (typeof reply !== 'string') return null
   let text = reply.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
   const start = text.indexOf('{')
@@ -1279,6 +1377,12 @@ function parseComposed(reply, draft) {
   if (original !== '') {
     if (size(text) < Math.floor(size(original) * 0.5)) return null
     if (size(text) > Math.max(size(original) * 3, size(original) + 400)) return null
+  }
+  // A rewrite that only rewords the draft shows up as the user's own sentence twice.
+  const repeat = repeatedRewrite(original, text)
+  if (repeat !== null) {
+    if (note !== null && typeof note === 'object') Object.assign(note, repeat)
+    return null
   }
   return text
 }
@@ -2828,10 +2932,12 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
     }
     if (!decided) decide(head)
     const replyRaw = first.text
+    const note = {}
     const parsed = parseComposeReply(replyRaw, cleanDraft, {
       language: resolveLanguage({ locale, forced }),
       allowTail: plan.allowTail,
       minTail: plan.minTail,
+      note,
     })
     if (parsed !== null) {
       // The streamed mode and the parsed mode can disagree (the head was settled
@@ -2844,6 +2950,18 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       return
     }
 
+    // A rejected rewrite is not the same event as an empty reply: name it, or the
+    // log cannot tell "too much like the draft" from "the model had nothing".
+    if (note.reason) {
+      trace('compose-rejected', {
+        sessionId,
+        path: 'main',
+        reason: note.reason,
+        kind: note.kind ?? null,
+        similarity: typeof note.similarity === 'number' ? Number(note.similarity.toFixed(3)) : null,
+        draftChars: Array.from(cleanDraft).length,
+      })
+    }
     // Nothing to change: retract and stream one appendable sentence instead.
     send('retract', { mode: 'append' })
     const promptSentence = sentencePrompt({ draft: cleanDraft, context, style, digest })
@@ -3748,7 +3866,7 @@ function cacheEntries() {
 export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

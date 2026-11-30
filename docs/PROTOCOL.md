@@ -85,6 +85,8 @@ data: {"mode":"append"}
 | `delta` | `{text}` | 增量文本；客户端可逐帧渲染 |
 | `retract` | `{mode}` | 之前流出的增量作废（切到句子兜底、或兜底失败时） |
 | `final` | `{text, mode}` | **权威整条建议**；覆盖此前所有增量 |
+整条消息（`REWRITE:` 或 JSON `{"text":…}`）在给出之前要过一道闸门：内容与草稿相同、只差标点或列表符号（`marks`）、只换了一个短词（`swap`）、或只补了一小截（`clause`），在草稿达到 40 个内容字符之后一律不算建议——短草稿改标点仍是正当需求，长草稿只改标点就是复述。被挡下的原因写进宿主日志的 `compose-rejected` 行（带 `kind` 与 `similarity`），不再和「模型没话说」混为一谈。
+
 | `done` | `{mode}` / `{fallback:'sentence'}` / `{reason:'unchanged'}` / `{cached:true}` | 结束标志；`unchanged` 表示「这段草稿无需修改」 |
 | `error` | `{message}` | 失败/取消；客户端应清空建议 |
 
