@@ -315,12 +315,15 @@ const ASSISTANT_VERB_WORDS = [
   '发布', '对齐', '汇总', '整理', '确认', '备份', '回滚', '重启', '部署', '执行',
   '运行', '提交', '合并', '打开', '关闭', '登录', '更新', '同步', '迁移', '清理',
   '打印', '过滤', '测量', '拆分', '缩减', '查询', '改成', '改掉', '删掉', '加上',
-  '写上', '补上', '拉取', '重命名', '回退', '跑', '装', '试', '改', '看', '查',
-  '写', '读', '发', '贴', '推', '删',
+  '写上', '补上', '换成', '拉取', '重命名', '回退', '跑', '装', '试', '改', '换', '看',
+  '查', '写', '读', '发', '贴', '推', '删',
 ]
 
 /** What may follow the verb and still be the same action, never a new clause. */
-const ASSISTANT_VERB_SUFFIXES = ['一下', '一遍', '一次', '看看', '试试', '下', '完', '好', '成', '到', '掉', '上', '来']
+const ASSISTANT_VERB_SUFFIXES = ['一下', '一遍', '一次', '看看', '试试', '下', '完', '好', '成', '到', '掉']
+
+/** Direction complements that belong to the motion, not to the action: `贴上来` is `贴`. */
+const ASSISTANT_VERB_DIRECTION = ['上来', '下来', '起来', '出来', '过来']
 
 /** Mood, politeness and sequencing: skipped so the verb behind them is found. */
 const ASSISTANT_VERB_LEAD = '(?:先|再|就|还是|也|都|还|去|来|请|帮我|帮忙|顺便|顺手|记得|别|不要|一定要|尽量)*'
@@ -343,21 +346,27 @@ const ASSISTANT_VERB_PATTERN = new RegExp(
   // `看到`, `试过`, `记得` are not actions: the character after the verb decides.
   // `了` is an instruction when a particle follows it (`改了吧`) and a past tense
   // when it does not (`你改了吗`), so only the bare form is blocked.
-  `(${verbAlternation(ASSISTANT_VERB_WORDS)})(?!过|着|到|见|起|的|了(?![吧啊嘛]))((?:${verbAlternation(ASSISTANT_VERB_SUFFIXES)})?)`,
+  `(${verbAlternation(ASSISTANT_VERB_WORDS)})(?!过|着|到|见|起|的|了(?![吧啊嘛]))`
+  + `((?:${verbAlternation(ASSISTANT_VERB_SUFFIXES)})?)`
+  + `(?:${verbAlternation(ASSISTANT_VERB_DIRECTION)})?`,
   'g',
 )
 
 /** A question about whether the user did something is not an instruction to do it. */
 const ASSISTANT_QUESTION = /^你(?:有没有|是不是|是否|会不会|要不要|为什么|多久|哪里|哪个)/
 
+/** `Did you check the logs?` asks about the past; it is not an ask. */
+const ASSISTANT_ENGLISH_QUESTION = /^\s*(?:did|do|does|have|has|had|are|is|was|were|why|what|where|when|how|which|who)\b.*\byou\b/i
+
 const ASSISTANT_IMPERATIVE_PATTERN = new RegExp(
-  `^\\s*(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
+  `^\\s*(?:please\\s+)?(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
   'i',
 )
 
 const ASSISTANT_ENGLISH_PATTERN = new RegExp(
-  `\\b(?:you|You)(?: should| can| could| may| might| will| just| first| then| now)*`
-  + `\\s+(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
+  `\\b(?:you|You)(?:'d|'ll)?\\s+`
+  + `(?:(?:better|need to|have to|must|should|can|could|may|might|will|just|first|then|now)\\s+)*`
+  + `(?:re-?)?(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
   'g',
 )
 
@@ -387,16 +396,20 @@ function assistantVerbs(events) {
   }
   // An English imperative needs no pronoun: `Run scripts/install.sh` is the ask.
   for (const sentence of said.split(/[.!?;\n]+/)) {
+    if (ASSISTANT_ENGLISH_QUESTION.test(sentence)) continue
     const imperative = ASSISTANT_IMPERATIVE_PATTERN.exec(sentence.trim())
     if (imperative !== null) add(`${String(imperative[1]).toLowerCase()}${(imperative[2] ?? '').trim() === '' ? '' : ` ${imperative[2].trim()}`}`)
+    // Per sentence, so the question guard above covers `Did you check the logs?`.
+    for (const match of sentence.matchAll(ASSISTANT_ENGLISH_PATTERN)) {
+      const verb = match[1] ?? ''
+      const object = (match[2] ?? '').trim()
+      if (verb === '') continue
+      add(object === '' ? verb : `${verb} ${object}`)
+    }
   }
-  for (const match of said.matchAll(ASSISTANT_ENGLISH_PATTERN)) {
-    const verb = match[1] ?? ''
-    const object = (match[2] ?? '').trim()
-    if (verb === '') continue
-    add(object === '' ? verb : `${verb} ${object}`)
-  }
-  return found.length === 0 ? null : found
+  // `跑` and `跑完` are the same action: keep the longer phrase only.
+  const kept = found.filter((phrase) => !found.some((other) => other !== phrase && other.startsWith(phrase)))
+  return kept.length === 0 ? null : kept
 }
 
 function draftFingerprint(draft) {
