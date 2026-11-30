@@ -6,6 +6,8 @@
 
 ### 未发布
 
+- **形态过滤器（输出长度 ≥N 字且超过草稿 K 倍就判为「回答」）量完决定不做**。`dsh-suggest-ghost` 用的是 40 字 / ×3，那是「空输入框给下一句」的形状；我们的草稿是有内容的半句，长建议是常态。新增 `dev/probes/measure-shape.mjs`：让 judge 看草稿、建议和语料里**助手最后那句话**，判「这是接着写还是回复」，再横扫阈值。61 条真实输出的结果是——judge 只判出 **2/61** 是回复，且这两条分别只有 18 字（×4.5）和 34 字（×1.9），长度上不像回复；而 40/×3 会命中 20 条、**精确率 0%**，全是好建议。任何从 30 字起的阈值都是打掉 15–33 条好输出去换 0 条真问题，所以不写这段代码，工具留在仓库里等 `capture` 样本再量。详见 `docs/REGRESSION.md` 第七节。
+
 - **给「什么都不说」一个合法的出口**（读 `dsh-suggest-ghost` 的 `inlinePrompt` 借来的 C8）。此前规则只承认两种结局——Case A 的尾巴、Case B 的 `REWRITE:`——所以遇上一句没法自然接下去的草稿，模型只能硬编一句，于是出现回答、客套、以及「我来帮你」这类助手口吻。`COMPOSE_RULES` 现在多一条：*An empty answer is always better than a reply: when nothing natural continues the draft, answer SKIP: and nothing else.* 短路径用 `SHORT_RULES`（派生自同一份），因此自动继承。
   - 配套的解析修正：`parseComposeReply` 的控制词原来是 `[A-Z]{4,12}` 大写限定，模型若答 `skip:` / `Skip:` 会被当成正文画成「skip:」。改成大小写不敏感并对 `SKIP/NOOP` 做编辑距离比对，四种拼写（含全角冒号）都落到「没有建议」。
   - 另一条从 `dsh-suggest-ghost` 的 `systemPrompt()` 借来的负例清单进了 `NEXT_RULES`：*Never suggest: 好的谢谢 / looks good / thanks、我来帮你 / 需要我帮你 / Let me / I will take care of、解释助手在干什么的行*。**没有抄它的「禁止提问」**——澄清式提问是合法的下一句，我们自己的示例就靠它。
