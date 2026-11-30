@@ -3138,6 +3138,36 @@ group('host: compose prompt')
     assert.equal(api.COMPOSE_RULES.includes('closing remark, a pleasantry or a restatement'), true)
   })
 
+  check('an empty answer is a legal outcome, and the rules name how to say it', () => {
+    // C8 from dsh-suggest-ghost's inlinePrompt: "an empty completion is always better
+    // than a reply". Without it the only legal exits were Case A/B, so a model facing
+    // a draft it could not continue had to invent something - a reply, an offer of
+    // help, or a pleasantry.
+    assert.equal(api.COMPOSE_RULES.includes('An empty answer is always better than a reply'), true)
+    assert.equal(api.COMPOSE_RULES.includes('answer SKIP: and nothing else'), true)
+    // The short path reuses the same rules, so it inherits the exit.
+    assert.equal(api.SHORT_RULES.includes('An empty answer is always better than a reply'), true)
+    // And the marker the rules ask for is one the parser actually drops, in every
+    // spelling a model reaches for - including lowercase and a full-width colon.
+    for (const reply of ['SKIP:', 'skip:', 'Skip:', 'SKIP：', 'SKIP:\n']) {
+      assert.equal(api.parseComposeReply(reply, '好'), null, `a SKIP answer must not become a suggestion: ${reply}`)
+    }
+    // The exit must not swallow real answers: a plain tail still comes back.
+    const parsed = api.parseComposeReply('那就按你说的来', '好')
+    assert.equal(parsed !== null, true)
+    assert.equal(parsed.mode, 'append')
+  })
+
+  check('the next-message rules name what not to suggest', () => {
+    // Adapted from dsh-suggest-ghost's systemPrompt() NEVER SUGGEST list. It bans
+    // questions too; ours keeps them, so the example question must survive.
+    assert.equal(api.NEXT_RULES.includes('Never suggest:'), true)
+    for (const group of ['好的谢谢', '我来帮你', 'Let me', 'looks good']) {
+      assert.equal(api.NEXT_RULES.includes(group), true, `the never-suggest list names ${group}`)
+    }
+    assert.equal(api.NEXT_RULES.includes('CI 失败的具体是哪一条？'), true, 'questions stay legal')
+  })
+
   check('the request carries data, the rules carry the contract', () => {
     // PROMPT_REVIEW B1/B3: the short prompt used to restate the output contract in the
     // user turn, and its 20-character limit disagreed with the 120 in the rules.

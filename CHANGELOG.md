@@ -6,6 +6,12 @@
 
 ### 未发布
 
+- **给「什么都不说」一个合法的出口**（读 `dsh-suggest-ghost` 的 `inlinePrompt` 借来的 C8）。此前规则只承认两种结局——Case A 的尾巴、Case B 的 `REWRITE:`——所以遇上一句没法自然接下去的草稿，模型只能硬编一句，于是出现回答、客套、以及「我来帮你」这类助手口吻。`COMPOSE_RULES` 现在多一条：*An empty answer is always better than a reply: when nothing natural continues the draft, answer SKIP: and nothing else.* 短路径用 `SHORT_RULES`（派生自同一份），因此自动继承。
+  - 配套的解析修正：`parseComposeReply` 的控制词原来是 `[A-Z]{4,12}` 大写限定，模型若答 `skip:` / `Skip:` 会被当成正文画成「skip:」。改成大小写不敏感并对 `SKIP/NOOP` 做编辑距离比对，四种拼写（含全角冒号）都落到「没有建议」。
+  - 另一条从 `dsh-suggest-ghost` 的 `systemPrompt()` 借来的负例清单进了 `NEXT_RULES`：*Never suggest: 好的谢谢 / looks good / thanks、我来帮你 / 需要我帮你 / Let me / I will take care of、解释助手在干什么的行*。**没有抄它的「禁止提问」**——澄清式提问是合法的下一句，我们自己的示例就靠它。
+  - 证据：两条新检查（规则里有出口 + 四种拼写都被 parser 丢掉；`NEXT_RULES` 点名三类且保留示例问句），三处变异各自打红（删 C8 行 → 红；控制词退回大写 → `skip:` 红；删负例清单 → 红）。`npm test` 267 → **269**，场景 83/83 不变。
+  - **实测没有改善，如实记录**：`probe-product-path.mjs --runs=20`，`librorum-zh` 场景（草稿「好」）两臂都是 **反位 0/20、回复腔 0/20**；带 C8 时空建议 0/20、口吻 1/20，去掉 C8 时空建议 **2/20**、口吻 0/20。也就是说这条规则在这批样本里没让模型更愿意闭嘴（差 2 条，n=20 分辨不了），它的价值只是「出口存在」这一层。真正的收益要在 `capture` 攒够样本后按形状统计。
+
 - 新增 `dev/probes/score.mjs`（**目前只在工作区，未入库**，等「三次取多数」那一轮跑完再决定）：让第二个模型按 8 个维度给真实建议打分（总分取最低一维），把理由聚类成「草稿停在半个单位上 / 否定句被丢掉 / 重复末词 / 编具体名字」四种形状，见 `docs/REGRESSION.md` 第六节。
 - 按这些理由加过七行提示词，实测**没有用还伤到了好例子**（同一批输出判两次差 0.16，同一份代码重跑差 0.4–0.8），已全部撤回；留下的三处是与判分无关的机制修复：外语片段按草稿语言续写、裸 `nothing` 当跳过、兜底句子不得重述草稿。
 

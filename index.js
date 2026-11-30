@@ -154,6 +154,10 @@ const NEXT_RULES = [
   'The transcript is chronological and the last two turns dominate: the candidate must follow the topic being discussed right now. Earlier rows are background only — never revive a topic the conversation has moved past.',
   'When the assistant asked a question, answer it only if the conversation already supports the answer; otherwise ask for the missing detail.',
   'Never invent user preferences, credentials, facts, or consent to publish, delete, buy, or send anything.',
+  // Never-suggest list adapted from dsh-suggest-ghost's systemPrompt(). Their list
+  // bans questions too; ours keeps them, because a clarifying question is a real
+  // next message and the example below depends on one.
+  'Never suggest: praise or pleasantries (好的谢谢 / looks good / thanks), the assistant\'s offer voice (我来帮你 / 需要我帮你 / Let me / I will take care of), or a line that explains what the assistant is doing. Fewer candidates are better than one that falls in those groups.',
   'Return {"candidates":[]} when the transcript holds no usable content.',
   'Example of the required behaviour:\n'
     + '  assistant: "The build passes locally but CI is flaky. Which test should I pin first?"\n'
@@ -199,6 +203,11 @@ const COMPOSE_RULES = [
   // "Nothing worth adding" used to read as permission to add a closing line: a tail
   // that only says 谢谢 / 期待回复 is new text, so the model counted it as content.
   'Case A output must read naturally right after the draft and stay within the tail limit the request names (120 characters when it names none). Add only information the conversation does not already contain; if the only thing left to add is a closing remark, a pleasantry or a restatement of the draft, output nothing at all.',
+  // C8 borrowed from dsh-suggest-ghost's inlinePrompt ("an empty completion is
+  // always better than a reply"). The rule above only names closing remarks; this
+  // one gives every shape - reply, offer of help, pleasantry - a legal exit, and
+  // names the marker so the parser can drop it instead of painting a meta line.
+  'An empty answer is always better than a reply: when nothing natural continues the draft, answer SKIP: and nothing else. Never write the assistant\'s side of the conversation.',
   'Match the language, tone and typical message length given in the style profile. Reuse the user\'s own vocabulary instead of paraphrasing their words.',
   'The request carries two data fields and the answer obeys both: Language, the language to write in, and Limits, the longest tail and rewrite in characters. When the prompt names a required language, the answer must be written in it, even if the draft or the transcript use another one. Translating the draft is allowed; switching back is not.',
   'Never describe the draft, the task or your reasoning. Output only the text the user would type next.',
@@ -1190,10 +1199,12 @@ function parseComposeReply(reply, draft, options = {}) {
   const marker = /^\s*rewrite\s*:\s*/i
   // A misspelled marker is still a marker: `RERITE:` used to reach the composer
   // verbatim, because the strict test below only accepts the exact spelling.
-  const control = /^\s*([A-Z]{4,12})\s*[:：]\s*/.exec(text)
+  // Case-insensitive: the rules now name `SKIP:` as the way to say "nothing fits",
+  // and a model that answers `skip:` would otherwise be painted as the tail "skip:".
+  const control = /^\s*([A-Za-z]{4,12})\s*[:：]\s*/.exec(text)
   let forcedRewrite = false
   if (control !== null) {
-    const word = control[1]
+    const word = control[1].toUpperCase()
     if (editDistance(word, 'REWRITE') <= 2) {
       forcedRewrite = true
       text = text.slice(control[0].length).trim()
@@ -3734,7 +3745,7 @@ function cacheEntries() {
   }))
 }
 
-export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
+export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
   handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
