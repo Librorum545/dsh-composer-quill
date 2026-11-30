@@ -105,7 +105,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。269 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。272 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -129,7 +129,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 node dev/harness/build.mjs        # esbuild JS API，产出 dev/harness/bundle.js
 ```
 
-83 条断言（S1–S71）覆盖：逐字输入、快速连打、Esc 抑制、失败重试、长草稿、切会话、超短草稿、空行锚点、历史补全、整条采纳、清空重弹、行常驻、覆盖区间零调用、流式增长、采纳反馈重排、切回会话复用，以及几条按真实使用节奏写的回归：
+85 条断言（S1–S73）覆盖：逐字输入、快速连打、Esc 抑制、失败重试、长草稿、切会话、超短草稿、空行锚点、历史补全、整条采纳、清空重弹、行常驻、覆盖区间零调用、流式增长、采纳反馈重排、切回会话复用，以及几条按真实使用节奏写的回归：
 
 - **S23 快速连打期间的取消上限** — 打字速度超过模型首字节时，取消次数不得超过「时长 ÷ 重触发间隔 + 2」
 - **S24 停手后灰字稳定** — 停手后必须出灰字，且 2.4 秒内既不消失也不再发请求

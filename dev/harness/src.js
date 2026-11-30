@@ -11,6 +11,12 @@ let composeFailures = 0
 // A real model needs ~1.9 s to its first delta. The scenarios that check what the
 // client does while it waits have to be able to make the fake model that slow.
 let composeTiming = { first: 0, step: 220 }
+// What the composer is holding. Empty by default: every existing scenario behaves as
+// it did before attachments existed in the fixture.
+let attachmentItems = []
+// A Host that reports the new draft one frame late. Zero by default: the fixture has
+// always been synchronous, which is exactly why the invisible-undo bug survived it.
+let hostLagMs = 0
 window.__harnessAborts = 0
 // A token-only route answers 401 when the page token is missing or stale. Counting
 // those refusals is what lets a scenario prove the client still sends the token after
@@ -273,6 +279,15 @@ async function main() {
   const ctx = {
     effect: (fn) => { const off = fn(); return typeof off === 'function' ? off : () => {} },
     locale: { register: () => () => {} },
+    // The plugin reads draft attachments and their upload receipts through
+    // `ctx.conversation`; without it the port falls back to "no-conversation" and the
+    // attachment key can never change.
+    conversation: {
+      resolveDraftAttachments: (ids) => attachmentItems.filter((item) => ids.includes(item.id)),
+      fileUploads: {
+        getSnapshot: () => Object.fromEntries(attachmentItems.map((item) => [item.id, { status: 'ready', receiptId: `rcpt-${item.id}` }])),
+      },
+    },
     slots: {
       inject: (name, factory) => { factory(); return () => {} },
       register: (options, component) => { registered.push({ options, component }); return () => {} },
@@ -316,15 +331,20 @@ async function main() {
   function render(draft, sessionId = 's-harness') {
     root.render(React.createElement(dockEntry.component, {
       session: { sessionId, running: false, blank: false },
-      input: { draft },
+      input: { draft, attachmentIds: attachmentItems.map((item) => item.id) },
       inputActions: {
         insertText: (text) => {
         window.__harnessInserted = text
         const next = (editor.textContent || '') + text
         editor.textContent = next
         caretToEnd()
-        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }))
-        render(next)
+        const flush = () => {
+          editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }))
+          render(next)
+        }
+        // The DOM already holds the accepted text; only the Host's report is late.
+        if (hostLagMs > 0) setTimeout(flush, hostLagMs)
+        else flush()
         return true
       },
         setDraft: (text) => {
@@ -688,6 +708,17 @@ async function main() {
     /** Answer the next `count` history reads with 409, then behave normally. */
     setHistoryPending(count) {
       historyPending = count
+    },
+    /** Report inserted text after `ms` instead of in the same task. */
+    setHostLag(ms) {
+      hostLagMs = Number(ms) > 0 ? Number(ms) : 0
+      return hostLagMs
+    },
+    /** Replace what the composer holds. The dock re-renders as the Host would. */
+    setAttachments(list) {
+      attachmentItems = Array.isArray(list) ? list : []
+      render(editor.textContent ?? '')
+      return attachmentItems.length
     },
     setComposeMode(mode) {
       composeMode = mode

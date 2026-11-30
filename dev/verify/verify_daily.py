@@ -1744,6 +1744,56 @@ def main() -> int:
         )
         page.evaluate("() => { try { localStorage.clear() } catch {} }")
 
+        # ---- S71 附件变了，撤销按钮必须消失（它描述的是「文本 + 附件」那一次采纳）
+        h("setAttachments([{ id: 'a1', kind: 'image', file: { name: 'shot.png', size: 1200 } }])")
+        h("clearSuggestions()")
+        h("setComposeMode('ok')")
+        h("typeLive('把这段日志按时间顺序排一下')")
+        page.wait_for_timeout(2200)
+        h("accept()")
+        page.wait_for_timeout(150)
+        s71_after = page.evaluate(
+            "() => { const n = document.querySelector('[data-composer-quill=\"dock-undo\"]'); return n === null ? null : n.textContent }"
+        )
+        # 文本一个字符没动，只是换了附件：这条 offer 已经不是在描述屏幕上的那条消息。
+        h("setAttachments([{ id: 'a2', kind: 'image', file: { name: 'other.png', size: 900 } }])")
+        # 40 毫秒：足够让 effect 跑完，又早于 120 毫秒的补写防抖——否则「按钮消失」可能
+        # 只是因为新请求把这一行换成了「补写中」，什么也没证明。
+        page.wait_for_timeout(40)
+        s71_swapped = page.evaluate(
+            "() => { const n = document.querySelector('[data-composer-quill=\"dock-undo\"]'); return n === null ? null : n.textContent }"
+        )
+        h("setAttachments([])")
+        record(
+            "S72 附件换了以后，撤销按钮不再冒充这一次采纳",
+            bool(s71_after) and s71_swapped is None,
+            f"采纳后={str(s71_after)[:16]!r} 换附件后={s71_swapped!r}",
+        )
+
+        # ---- S73 宿主晚一帧才回报草稿时，撤销按钮也必须在第一帧就出现
+        h("setHostLag(16)")
+        h("setAttachments([])")
+        h("clearSuggestions()")
+        h("setComposeMode('ok')")
+        h("typeLive('把这段日志按时间顺序排一下')")
+        page.wait_for_timeout(2200)
+        h("accept()")
+        # 一帧（16ms）之后才轮到宿主的回报；此时按钮若依赖那个 prop，就永远不会出现。
+        page.wait_for_timeout(120)
+        s73_early = page.evaluate(
+            """() => { const n = document.querySelector('[data-composer-quill="dock-undo"]'); return n === null ? null : n.textContent }"""
+        )
+        page.wait_for_timeout(500)
+        s73_late = page.evaluate(
+            """() => { const n = document.querySelector('[data-composer-quill="dock-undo"]'); return n === null ? null : n.textContent }"""
+        )
+        h("setHostLag(0)")
+        record(
+            "S73 宿主晚一帧回报，撤销按钮也不会闪没",
+            bool(s73_early) and bool(s73_late),
+            f"120ms={str(s73_early)[:12]!r} 620ms={str(s73_late)[:12]!r}",
+        )
+
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
         page.evaluate(
             "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
@@ -1843,7 +1893,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 83
+EXPECTED_SCENARIOS = 85
 
 
 if __name__ == "__main__":

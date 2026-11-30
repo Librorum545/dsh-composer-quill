@@ -309,7 +309,7 @@
           ghostLayer.clear()
           // Keep what it took to get here: the chip offers undo for a few seconds, and the
           // native undo stack only covers the insertText path.
-          setUndoOffer({ before: live.draft, after: applied, at: Date.now(), sessionId: live.sessionId, path })
+          setUndoOffer({ before: live.draft, after: applied, at: Date.now(), sessionId: live.sessionId, path, attachmentKey })
           editorEl()?.focus()
           return true
         }
@@ -373,10 +373,13 @@
         React.useEffect(() => {
           if (undoOffer === null) return undefined
           if (undoOffer.sessionId !== sessionId) { setUndoOffer(null); return undefined }
-          if (draft !== undoOffer.after) { setUndoOffer(null); return undefined }
+          if (!undoStillValid(undoOffer, { domText: domDraft(composerForDock(sessionId)), draft, attachmentKey })) {
+            setUndoOffer(null)
+            return undefined
+          }
           const timer = setTimeout(() => setUndoOffer(null), 8000)
           return () => clearTimeout(timer)
-        }, [undoOffer, sessionId, draft])
+        }, [undoOffer, sessionId, draft, attachmentKey])
 
         /**
          * Undo an accept. The native stack already holds the entry when the text went in
@@ -385,6 +388,13 @@
         const undo = React.useCallback(() => {
           const offer = undoOffer
           if (offer === null) return false
+          // The chip may still be on screen for a render after the draft moved (a Host
+          // that reports late, an attachment that changed). Refuse rather than write
+          // `before` over text this offer never described.
+          if (!undoStillValid(offer, { domText: domDraft(composerForDock(sessionId)), draft, attachmentKey })) {
+            setUndoOffer(null)
+            return false
+          }
           const finish = () => {
             setUndoOffer(null)
             lastRequested.current = null
@@ -401,7 +411,7 @@
           if (typeof inputActions?.setDraft === "function" && inputActions.setDraft(offer.before) !== false) return finish()
           // Neither path worked: keep the offer so the user can try again.
           return false
-        }, [undoOffer, sessionId, inputActions, ghost, ghostLayer])
+        }, [undoOffer, sessionId, inputActions, ghost, ghostLayer, draft, attachmentKey])
 
         /**
          * Ask again for this draft. force=true skips the dedupe window and the "store

@@ -36,6 +36,10 @@ declare function nextVisible(input: any): boolean
 declare function ownsCompose(state: any, sessionId: string | null): boolean
 declare function composeVisible(input: any): boolean
 declare function nextAskForAttachments(input: any): boolean
+declare function undoStillValid(
+  offer: { before?: string; after?: string; attachmentKey?: string } | null | undefined,
+  state?: { domText?: string | null; draft?: string; attachmentKey?: string },
+): boolean
 declare function closeOnEscape(input: any): boolean
 /** What a number input commits: the draft as typed, bounded to the field's range. */
 declare function labelLine(t: (key: string) => string, label: string, value: string): string

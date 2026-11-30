@@ -2177,6 +2177,23 @@ check('manual asks the next message on an empty composer and a completion otherw
   assert.deepEqual(manualAsk('帮我看下'), { mode: 'compose', draft: '帮我看下' })
 })
 
+check('the undo chip outlives a slow Host, and dies when anything it described moves', () => {
+  const { undoStillValid } = moduleExports.__test
+  const offer = { before: '把日志排一下', after: '把日志排一下，找出报错的那几行。', attachmentKey: 'image:shot.png:1200' }
+  // The case that made the chip invisible: the Host reports the draft one render late,
+  // so the prop still holds the old text while the DOM already has the new one.
+  assert.equal(undoStillValid(offer, { domText: offer.after, draft: offer.before, attachmentKey: offer.attachmentKey }), true)
+  // Typing after the accept moves the composer away from what the offer described.
+  assert.equal(undoStillValid(offer, { domText: `${offer.after}好的`, draft: `${offer.after}好的`, attachmentKey: offer.attachmentKey }), false)
+  // The text never moved, but the attachment did: undoing would restore text under a
+  // different question, so the offer has to go.
+  assert.equal(undoStillValid(offer, { domText: offer.after, draft: offer.after, attachmentKey: 'image:other.png:900' }), false)
+  // No composer to read (pane rebuild): fall back to the prop rather than guess.
+  assert.equal(undoStillValid(offer, { domText: null, draft: offer.after, attachmentKey: offer.attachmentKey }), true)
+  assert.equal(undoStillValid(offer, { domText: null, draft: offer.before, attachmentKey: offer.attachmentKey }), false)
+  assert.equal(undoStillValid(null, { domText: offer.after }), false)
+})
+
 check('the pacing fields do not clamp while the user types', () => {
   // `type="number"` reports "" between keystrokes; clamping that on every change made
   // the field impossible to retype (delete the value, it jumps to the minimum).

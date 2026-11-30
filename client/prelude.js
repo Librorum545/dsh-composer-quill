@@ -356,6 +356,23 @@ const COVERED_DEBOUNCE_MS = 1200
      * the key looked broken. A painted layer, or work in flight, is also something
      * to close.
      */
+    /**
+     * Does the undo chip still describe what is on screen?
+     *
+     * The draft prop is what the Host last reported, and a Host that reports it one
+     * render late used to close the offer before it was ever drawn: we set `after`
+     * synchronously, the effect ran while the prop still held the old text. The DOM is
+     * already right at that moment, so it wins whenever it can be read. Attachments are
+     * part of the question too — swapping a picture without touching the text must not
+     * leave an offer that would restore the text under a different attachment.
+     */
+    function undoStillValid(offer, { domText = null, draft = '', attachmentKey = '' } = {}) {
+      if (offer === null || offer === undefined) return false
+      if ((offer.attachmentKey ?? '') !== (attachmentKey ?? '')) return false
+      const live = typeof domText === 'string' ? domText : String(draft ?? '')
+      return live === offer.after
+    }
+
     function closeOnEscape(input) {
       const live = input ?? {}
       if (live.visible === true) return true

@@ -380,6 +380,23 @@ const COVERED_DEBOUNCE_MS = 1200
      * the key looked broken. A painted layer, or work in flight, is also something
      * to close.
      */
+    /**
+     * Does the undo chip still describe what is on screen?
+     *
+     * The draft prop is what the Host last reported, and a Host that reports it one
+     * render late used to close the offer before it was ever drawn: we set `after`
+     * synchronously, the effect ran while the prop still held the old text. The DOM is
+     * already right at that moment, so it wins whenever it can be read. Attachments are
+     * part of the question too — swapping a picture without touching the text must not
+     * leave an offer that would restore the text under a different attachment.
+     */
+    function undoStillValid(offer, { domText = null, draft = '', attachmentKey = '' } = {}) {
+      if (offer === null || offer === undefined) return false
+      if ((offer.attachmentKey ?? '') !== (attachmentKey ?? '')) return false
+      const live = typeof domText === 'string' ? domText : String(draft ?? '')
+      return live === offer.after
+    }
+
     function closeOnEscape(input) {
       const live = input ?? {}
       if (live.visible === true) return true
@@ -4161,7 +4178,7 @@ const COVERED_DEBOUNCE_MS = 1200
           ghostLayer.clear()
           // Keep what it took to get here: the chip offers undo for a few seconds, and the
           // native undo stack only covers the insertText path.
-          setUndoOffer({ before: live.draft, after: applied, at: Date.now(), sessionId: live.sessionId, path })
+          setUndoOffer({ before: live.draft, after: applied, at: Date.now(), sessionId: live.sessionId, path, attachmentKey })
           editorEl()?.focus()
           return true
         }
@@ -4225,10 +4242,13 @@ const COVERED_DEBOUNCE_MS = 1200
         React.useEffect(() => {
           if (undoOffer === null) return undefined
           if (undoOffer.sessionId !== sessionId) { setUndoOffer(null); return undefined }
-          if (draft !== undoOffer.after) { setUndoOffer(null); return undefined }
+          if (!undoStillValid(undoOffer, { domText: domDraft(composerForDock(sessionId)), draft, attachmentKey })) {
+            setUndoOffer(null)
+            return undefined
+          }
           const timer = setTimeout(() => setUndoOffer(null), 8000)
           return () => clearTimeout(timer)
-        }, [undoOffer, sessionId, draft])
+        }, [undoOffer, sessionId, draft, attachmentKey])
 
         /**
          * Undo an accept. The native stack already holds the entry when the text went in
@@ -4237,6 +4257,13 @@ const COVERED_DEBOUNCE_MS = 1200
         const undo = React.useCallback(() => {
           const offer = undoOffer
           if (offer === null) return false
+          // The chip may still be on screen for a render after the draft moved (a Host
+          // that reports late, an attachment that changed). Refuse rather than write
+          // `before` over text this offer never described.
+          if (!undoStillValid(offer, { domText: domDraft(composerForDock(sessionId)), draft, attachmentKey })) {
+            setUndoOffer(null)
+            return false
+          }
           const finish = () => {
             setUndoOffer(null)
             lastRequested.current = null
@@ -4253,7 +4280,7 @@ const COVERED_DEBOUNCE_MS = 1200
           if (typeof inputActions?.setDraft === "function" && inputActions.setDraft(offer.before) !== false) return finish()
           // Neither path worked: keep the offer so the user can try again.
           return false
-        }, [undoOffer, sessionId, inputActions, ghost, ghostLayer])
+        }, [undoOffer, sessionId, inputActions, ghost, ghostLayer, draft, attachmentKey])
 
         /**
          * Ask again for this draft. force=true skips the dedupe window and the "store
@@ -5104,6 +5131,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { zh, en, labelLine, attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { zh, en, labelLine, attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })
