@@ -320,7 +320,7 @@ const ASSISTANT_VERB_WORDS = [
 ]
 
 /** What may follow the verb and still be the same action, never a new clause. */
-const ASSISTANT_VERB_SUFFIXES = ['一下', '一遍', '一次', '看看', '试试', '下', '完', '好', '成', '到', '掉']
+const ASSISTANT_VERB_SUFFIXES = ['一下', '一遍', '一次', '看看', '试试', '下', '完', '好', '成', '掉']
 
 /** Direction complements that belong to the motion, not to the action: `贴上来` is `贴`. */
 const ASSISTANT_VERB_DIRECTION = ['上来', '下来', '起来', '出来', '过来']
@@ -346,9 +346,9 @@ const ASSISTANT_VERB_PATTERN = new RegExp(
   // `看到`, `试过`, `记得` are not actions: the character after the verb decides.
   // `了` is an instruction when a particle follows it (`改了吧`) and a past tense
   // when it does not (`你改了吗`), so only the bare form is blocked.
-  `(${verbAlternation(ASSISTANT_VERB_WORDS)})(?!过|着|到|见|起|的|了(?![吧啊嘛]))`
-  + `((?:${verbAlternation(ASSISTANT_VERB_SUFFIXES)})?)`
-  + `(?:${verbAlternation(ASSISTANT_VERB_DIRECTION)})?`,
+  `(${verbAlternation(ASSISTANT_VERB_WORDS)})`
+  + `(?:${verbAlternation(ASSISTANT_VERB_DIRECTION)}|(?!过|着|到|见|起|的|了(?![吧啊嘛]))`
+  + `((?:${verbAlternation(ASSISTANT_VERB_SUFFIXES)})?))`,
   'g',
 )
 
@@ -3671,7 +3671,10 @@ function cacheEntries() {
   }))
 }
 
-export const __test = { COMPOSE_RULES, handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+export const __test = { COMPOSE_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
+  EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
+  ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

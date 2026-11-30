@@ -5305,6 +5305,224 @@ group('client: the glue between two pieces of text is language too')
 
 }
 
+group('every rule table has one check that would notice a missing row')
+
+{
+  const hostApi = host.__test
+
+  check('every verb in the word list is extracted as itself', () => {
+    // 69 words. `换` was missing for weeks and no test noticed, which is what this
+    // table is for: a word that never comes back is a rule that does not exist.
+    const misses = []
+    for (const word of hostApi.ASSISTANT_VERB_WORDS) {
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: `你${word}一下。` }] } }]
+      const got = hostApi.assistantVerbs(events) ?? []
+      if (!got.some((phrase) => phrase.startsWith(word))) misses.push(`${word} -> ${JSON.stringify(got)}`)
+    }
+    assert.deepEqual(misses, [], 'verbs that never come back')
+  })
+
+  check('every english verb in the word list is extracted as itself', () => {
+    const misses = []
+    for (const verb of hostApi.ASSISTANT_ENGLISH_VERBS) {
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: `You should ${verb} it.` }] } }]
+      const got = hostApi.assistantVerbs(events) ?? []
+      if (!got.some((phrase) => phrase.startsWith(verb))) misses.push(`${verb} -> ${JSON.stringify(got)}`)
+    }
+    assert.deepEqual(misses, [], 'english verbs that never come back')
+  })
+
+  check('every suffix keeps the verb it belongs to', () => {
+    const misses = []
+    for (const suffix of hostApi.ASSISTANT_VERB_SUFFIXES) {
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: `你查${suffix}。` }] } }]
+      const got = hostApi.assistantVerbs(events) ?? []
+      if (!got.includes(`查${suffix}`)) misses.push(`${suffix} -> ${JSON.stringify(got)}`)
+    }
+    assert.deepEqual(misses, [], 'suffixes that are not attached')
+  })
+
+  check('every direction complement is dropped from the verb', () => {
+    const misses = []
+    for (const direction of hostApi.ASSISTANT_VERB_DIRECTION) {
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: `你查${direction}。` }] } }]
+      const got = hostApi.assistantVerbs(events) ?? []
+      if (!got.includes('查')) misses.push(`${direction} -> ${JSON.stringify(got)}`)
+    }
+    assert.deepEqual(misses, [], 'direction complements that were not dropped')
+  })
+
+  check('every mode and effort pair lands on its documented budget', () => {
+    assert.deepEqual(hostApi.REASONING_EFFORTS, ['off', 'low', 'high', 'max'])
+    assert.deepEqual(
+      Object.keys(hostApi.EFFORT_BUDGET_FACTOR).sort(),
+      [...hostApi.REASONING_EFFORTS].sort(),
+      'a new effort needs a factor, or it silently costs as much as off',
+    )
+    const modes = Object.keys(hostApi.MAX_TOKENS_BY_MODE)
+    for (const mode of modes) {
+      for (const effort of hostApi.REASONING_EFFORTS) {
+        const base = hostApi.MAX_TOKENS_BY_MODE[mode]
+        const factor = hostApi.EFFORT_BUDGET_FACTOR[effort]
+        const expected = Math.min(Math.round(base * factor), hostApi.MAX_BUDGET_TOKENS)
+        assert.equal(hostApi.capFor(mode, effort), expected, `${mode}/${effort}`)
+        assert.equal(hostApi.capFor(mode, effort) <= hostApi.MAX_BUDGET_TOKENS, true, `${mode}/${effort} cap`)
+      }
+    }
+  })
+
+  check('the context budget shrinks outward and cannot exceed the fallback', () => {
+    const budget = hostApi.CONTEXT_BUDGET
+    for (const mode of ['short', 'main', 'next']) {
+      assert.equal(budget[mode].rows > 0, true, `${mode} rows`)
+      assert.equal(budget[mode].chars > 0, true, `${mode} chars`)
+      assert.equal(budget[mode].rows <= budget.main.rows, true, `${mode} rows within main`)
+    }
+    assert.equal(budget.message <= budget.main.chars, true, 'one message is part of one window')
+    assert.equal(budget.fallback >= budget.main.chars, true, 'the fallback is the largest window')
+  })
+
+  check('every priced model charges what the table says, on both tiers', () => {
+    const table = hostApi.PRICE_TABLE
+    assert.equal(table.cnyPerUsd, 7.1)
+    assert.equal(/^\d{4}-\d{2}-\d{2}$/.test(table.asOf), true, 'the panel prints the date the prices were read')
+    for (const [model, price] of Object.entries(table.models)) {
+      for (const field of ['hit', 'miss', 'output']) {
+        assert.equal(Array.isArray(price[field]) && price[field].length === 2, true, `${model} ${field}`)
+        assert.equal(price[field][0] <= price[field][1], true, `${model} ${field}: off-peak <= peak`)
+        assert.equal(price[field][0] > 0, true, `${model} ${field}: a price, not zero`)
+      }
+      assert.equal(price.hit[0] <= price.miss[0], true, `${model}: cached input is the cheapest`)
+      assert.equal(price.miss[0] <= price.output[0], true, `${model}: input is cheaper than output`)
+    }
+    // Hand-computed from the published numbers, so a silent table edit shows up here.
+    const usage = { inputTokens: 1000, cacheReadTokens: 400, outputTokens: 200 }
+    const peak = hostApi.estimateCost({ model: 'deepseek-v4-pro', usage, at: new Date('2026-11-30T02:00:00Z') })
+    const offPeak = hostApi.estimateCost({ model: 'deepseek-v4-pro', usage, at: new Date('2026-11-30T05:00:00Z') })
+    assert.equal(Math.abs(peak - (600 * 1.32 + 400 * 0.044 + 200 * 3.96) / 1_000_000) < 1e-12, true, String(peak))
+    assert.equal(Math.abs(offPeak - (600 * 0.66 + 400 * 0.022 + 200 * 1.98) / 1_000_000) < 1e-12, true, String(offPeak))
+    assert.equal(peak > offPeak, true)
+  })
+
+  check('peak starts and ends where the comment says', () => {
+    const at = (iso) => new Date(iso)
+    // 2026-11-30 is a Monday, 2026-11-29 a Sunday.
+    assert.equal(hostApi.isPeak(at('2026-11-30T00:59:00Z')), false, 'before 01:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T01:00:00Z')), true, 'at 01:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T03:59:00Z')), true, 'just before 04:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T04:00:00Z')), false, 'at 04:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T06:00:00Z')), true, 'at 06:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T09:59:00Z')), true, 'just before 10:00')
+    assert.equal(hostApi.isPeak(at('2026-11-30T10:00:00Z')), false, 'at 10:00')
+    assert.equal(hostApi.isPeak(at('2026-11-29T02:00:00Z')), false, 'weekend')
+  })
+
+  check('every secret shape has a sample that gets masked', () => {
+    // One sample per pattern, in order. Adding a pattern without a sample fails the
+    // length check below instead of shipping an untested rule.
+    const samples = [
+      '-----BEGIN RSA PRIVATE KEY-----abc-----END RSA PRIVATE KEY-----',
+      'AKIAIOSFODNN7EXAMPLE',
+      `github_pat_${'A'.repeat(24)}`,
+      `ghp_${'B'.repeat(24)}`,
+      `sk-proj-${'C'.repeat(20)}`,
+      `sk_live_${'D'.repeat(16)}`,
+      'xoxb-1234567890-abcdefghij',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+      `Bearer ${'e'.repeat(24)}`,
+      'postgres://admin:hunter2@db.internal/app',
+      'DB_PASSWORD=hunter2!',
+      'Authorization: Basic dXNlcjpwYXNz',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+    ]
+    assert.equal(hostApi.SECRET_PATTERNS.length, samples.length, 'add a sample when you add a pattern')
+    const misses = []
+    for (let index = 0; index < samples.length; index += 1) {
+      const replacement = hostApi.SECRET_PATTERNS[index][1]
+      const masked = hostApi.maskSecrets(samples[index])
+      const expected = typeof replacement === 'string' ? replacement : '[redacted blob]'
+      if (masked === samples[index] || !masked.includes(expected)) misses.push(`${index}: ${masked}`)
+    }
+    assert.deepEqual(misses, [], 'shapes that slipped through')
+    for (const benign of ['这是一段足够长的中文句子，用来确认不会被当成密钥抹掉。', 'H'.repeat(64), 'look at the bright side of things']) {
+      assert.equal(hostApi.maskSecrets(benign), benign, `benign text was rewritten: ${benign.slice(0, 12)}`)
+    }
+  })
+
+  check('every meta sentence is dropped and a normal one is not', () => {
+    const samples = [
+      'No further additions are warranted.',
+      'The draft is already complete.',
+      'Nothing more to add here.',
+      'The message looks fine.',
+      'As an AI, I cannot do that.',
+      '无需补写。',
+      '草稿已经完整。',
+    ]
+    assert.equal(hostApi.META_PATTERNS.length, samples.length, 'add a sample when you add a pattern')
+    const misses = samples.filter((sample) => hostApi.looksLikeMeta(sample) !== true)
+    assert.deepEqual(misses, [], 'meta sentences that were offered as suggestions')
+    for (const normal of ['Please paste the log.', '草稿我改了两行，你看下。', '好，我这就跑。']) {
+      assert.equal(hostApi.looksLikeMeta(normal), false, `a real sentence was dropped: ${normal}`)
+    }
+  })
+
+  check('both dictionaries carry the same placeholders for the same keys', () => {
+    const api = moduleExports.__test
+    const placeholders = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((found) => found[1]).sort().join(',')
+    const problems = []
+    for (const [key, zh] of Object.entries(api.zh)) {
+      const en = api.en[key]
+      if (typeof en !== 'string' || en === '') problems.push(`${key}: missing in en`)
+      else if (placeholders(en) !== placeholders(zh)) problems.push(`${key}: ${placeholders(zh)} vs ${placeholders(en)}`)
+      if (String(zh).trim() === '') problems.push(`${key}: empty in zh`)
+      if (!/^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*$/.test(key)) problems.push(`${key}: not a dictionary key`)
+    }
+    assert.deepEqual(problems, [])
+  })
+
+  check('the rule tables still hold the rows they were reviewed at', () => {
+    // A table test that walks the table cannot notice a deleted row: it just tests
+    // one row less. These numbers are the contract — add a row and say so here.
+    assert.deepEqual({
+      ASSISTANT_VERB_WORDS: hostApi.ASSISTANT_VERB_WORDS.length,
+      ASSISTANT_ENGLISH_VERBS: hostApi.ASSISTANT_ENGLISH_VERBS.length,
+      ASSISTANT_VERB_SUFFIXES: hostApi.ASSISTANT_VERB_SUFFIXES.length,
+      ASSISTANT_VERB_DIRECTION: hostApi.ASSISTANT_VERB_DIRECTION.length,
+      SECRET_PATTERNS: hostApi.SECRET_PATTERNS.length,
+      META_PATTERNS: hostApi.META_PATTERNS.length,
+      MAX_TOKENS_BY_MODE: Object.keys(hostApi.MAX_TOKENS_BY_MODE).length,
+      EFFORT_BUDGET_FACTOR: Object.keys(hostApi.EFFORT_BUDGET_FACTOR).length,
+      priceModels: Object.keys(hostApi.PRICE_TABLE.models).length,
+    }, {
+      ASSISTANT_VERB_WORDS: 69,
+      ASSISTANT_ENGLISH_VERBS: 35,
+      ASSISTANT_VERB_SUFFIXES: 10,
+      ASSISTANT_VERB_DIRECTION: 5,
+      SECRET_PATTERNS: 13,
+      META_PATTERNS: 7,
+      MAX_TOKENS_BY_MODE: 4,
+      EFFORT_BUDGET_FACTOR: 4,
+      priceModels: 5,
+    }, 'a row was added or removed: extend the checks with it')
+  })
+
+  check('every price in the table is the one the panel was reviewed with', () => {
+    // Pinned on purpose: a silent price edit changes what the panel tells the user
+    // about money. Updating a number here is part of changing a price.
+    const expected = {
+      'deepseek-flash': [[0.003, 0.006], [0.15, 0.3], [0.6, 1.2]],
+      'deepseek-v4-pro': [[0.022, 0.044], [0.66, 1.32], [1.98, 3.96]],
+      'deepseek-chat': [[0.003, 0.006], [0.15, 0.3], [0.6, 1.2]],
+      'deepseek-reasoner': [[0.003, 0.006], [0.15, 0.3], [0.6, 1.2]],
+      'deepseek-v4-flash': [[0.003, 0.006], [0.15, 0.3], [0.6, 1.2]],
+    }
+    const actual = Object.fromEntries(Object.entries(hostApi.PRICE_TABLE.models)
+      .map(([model, price]) => [model, [price.hit, price.miss, price.output]]))
+    assert.deepEqual(actual, expected)
+  })
+}
+
 const summary = [
   '',
   `${passed} passed`,
