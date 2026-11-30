@@ -105,7 +105,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。266 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。269 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -249,6 +249,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 **产品路径重放（issue #14）**：`dev/probes/probe-product-path.mjs` 只替换 `ctx.llm.stream`，其余全走 `produceCompose`——`composePlan` 选 builder、`parseComposed`、`trimEcho`、`rankCandidates` 都是插件自己的代码。`--rules=3312` 会把 `00ebda8:index.js` 取到临时文件再 import，所以两边是同一套逻辑、只换规则；`--runs=` 控次数，`--dry` 不花钱。量之前先看一眼它打印的 `[short]`/`[main]`：一两个字的草稿走 `buildShortDraftPrompt`，重建 prompt 的探针在这里翻过两次车。
 
 **meta 语料（`looksLikeMeta` 的样本出处）**：`dev/probes/meta-corpus.json` 是探针真实跑出来的补全，去重后作为「这些是已经上屏的建议，不能有一条被判成 meta」的负样本；正面样本只引用本仓记录过的句子（`CHANGELOG.md` 里那句 “The draft is already complete…” 与「无需补充」），检查会同时断言那句话还在 `CHANGELOG.md` 里。想扩语料就重跑 `ab-prompt.mjs` 再把新行并进去——不要手写。
+
+**判分器与它的三个侧探针（真实模型，不进 CI）**：`dev/probes/score.mjs` 用 `deepseek-flash` 给 `regress.mjs` 的真实输出打分——8 个维度各 0–5、总分取 7 个可复核维度的最低（`grounded` 照打照显示但不进总分，理由见 `docs/REGRESSION.md` 的「标签数在抖」一节），`--mock` 可离线自检，`--workers=` 控并发，默认不把 `reference` 给 judge。`coverage.mjs` 做等覆盖率比较（论文口径：先把两臂的触发率对齐再比质量），`length-buckets.mjs` 按建议长度分档回填与参考的重合度，`measure-specifics.mjs` 用机械规则复现 `invented-fact` 标签——它能告诉你「这条标签的精确率是多少」，任何以该标签为目标的窄修都必须先过它。
 
 **探针会话单独成文**：`sessionId` 以 `probe-` 开头的请求，事件写进同目录的 `composer-quill-probe.log`，并且不进用量账本（改为记一条 `probe-usage`）。原因很实在——一次压测在真实日志里留下 1697 条事件，把一整天真实输入的分布整个盖掉，事后又分不出谁是谁。所以自己写探针脚本时，把会话名起成 `probe-<用途>`，账本和日志两处就自动隔离；`dev/probes/` 里三个跑宿主代码的脚本还额外把 `DSH_COMPOSER_QUILL_STATE_DIR` 指向临时目录，连文件都不落。
 
