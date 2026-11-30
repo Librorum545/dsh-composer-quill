@@ -511,20 +511,31 @@ const COVERED_DEBOUNCE_MS = 1200
       // ancestor with exactly one" never fires and this dock would stop painting
       // entirely (issue #16). Fall back to tree distance: the composer whose lowest
       // common ancestor with this chip is deepest shares the most structure with it.
-      // Ties go to the composer that comes before the chip in document order, which is
-      // how a pane is built (field first, its dock under it).
+      // Ties go to the nearest composer *after* the chip in document order — a pane is
+      // built row-then-field here (<div id="dock"/><div class="editor">) — and only
+      // when none follows, to the nearest one before it. Preferring "before" outright
+      // would hand the dock to any decorative field sitting above the row.
       let best = null
       let bestDepth = -1
-      let bestBefore = false
-      for (const candidate of all) {
+      let bestFollows = false
+      let bestIndex = -1
+      for (let index = 0; index < all.length; index += 1) {
+        const candidate = all[index]
+        if (candidate === undefined || candidate === null) continue
         const depth = commonAncestorDepth(chip, candidate)
         if (depth < 0) continue
-        // DOCUMENT_POSITION_FOLLOWING: the chip comes after this composer.
-        const before = ((candidate.compareDocumentPosition?.(chip) ?? 0) & 4) !== 0
-        if (depth > bestDepth || (depth === bestDepth && before && !bestBefore)) {
+        // DOCUMENT_POSITION_FOLLOWING: the composer sits after the chip.
+        const follows = ((chip.compareDocumentPosition?.(candidate) ?? 0) & 4) !== 0
+        const better = depth > bestDepth
+          || (depth === bestDepth
+            && (follows === true
+              ? bestFollows === false || (bestFollows === true && index < bestIndex)
+              : bestFollows === false && index > bestIndex))
+        if (better) {
           best = candidate
           bestDepth = depth
-          bestBefore = before
+          bestFollows = follows === true
+          bestIndex = index
         }
       }
       return best

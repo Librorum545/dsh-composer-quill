@@ -530,6 +530,10 @@ async function main() {
       return {
         made: true,
         ownIsFirst: own === first,
+        // 页面里出现诱饵输入框时 first 就不再是「本 pane 的框」，用它判断更稳。
+        ownIsPaneEditor: own !== null && own === document.querySelector('.editor'),
+        // 平铺并列那一组：判据应当选 chip 之后的那个，而不是 chip 之前的诱饵。
+        ownIsFollowing: own !== null && own === document.getElementById('second-composer-near'),
         ownTag: own === null ? null : 'composer',
         stranger: stranger === null ? null : 'composer',
         composers: document.querySelectorAll('[data-composer-input]').length,
@@ -660,6 +664,34 @@ async function main() {
         shell.appendChild(node)
       }
       node.textContent = text
+      return document.querySelectorAll('[data-composer-input]').length
+    },
+    /**
+     * A composer placed *before* the dock chip in the same pane: a tie-break that
+     * prefers "the field above the row" hands the dock to this one.
+     */
+    decoyComposerBefore(text) {
+      let node = document.getElementById('decoy-composer')
+      if (node === null) {
+        node = document.createElement('div')
+        node.id = 'decoy-composer'
+        node.setAttribute('data-composer-input', '')
+        node.setAttribute('contenteditable', 'true')
+        const shell = document.getElementById('shell') ?? document.body
+        shell.insertBefore(node, shell.firstChild)
+      }
+      node.textContent = text
+      return document.querySelectorAll('[data-composer-input]').length
+    },
+    /**
+     * A true tie: two composers at the same tree distance from the chip, one before it
+     * and one after. The pane's own nested editor is taken out of the document so the
+     * tie is all that is left to decide.
+     */
+    flatTie() {
+      this.secondComposerNear('平铺并列·之后')
+      this.decoyComposerBefore('平铺并列·之前')
+      document.querySelector('.editor')?.remove()
       return document.querySelectorAll('[data-composer-input]').length
     },
     /** Does a fresh layer land inside the composer that has focus? */

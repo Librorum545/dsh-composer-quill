@@ -1804,14 +1804,31 @@ def main() -> int:
         s74_one = h("composerProbe()")
         s74_count = h("secondComposerNear('同一个 pane 里的第二个输入框')")
         s74_two = h("composerProbe()")
+        # 再往 chip 前面塞一个诱饵输入框：树距离打平时，判据必须是「之后的那个」
+        # （本 pane 的形状是 dock 行在前、输入框在后），不能被上面的诱饵抢走。
+        s74_count_decoy = h("decoyComposerBefore('诱饵输入框')")
+        s74_three = h("composerProbe()")
         record(
-            "S74 同一个 pane 里有两个输入框时，dock 仍认得自己那块",
+            "S74 同一个 pane 里有多个输入框时，dock 仍认得自己那块",
             s74_one.get("ownIsFirst") is True
             and int(s74_count) == 2
             and s74_two.get("ownIsFirst") is True
             and s74_two.get("ownTag") == "composer"
-            and s74_two.get("stranger") is None,
-            f"单={s74_one} 双={s74_two} 计数={s74_count}",
+            and s74_two.get("stranger") is None
+            and int(s74_count_decoy) == 3
+            and s74_three.get("ownIsPaneEditor") is True
+            and s74_three.get("stranger") is None,
+            f"单={s74_one} 双={s74_two} 加诱饵={s74_three} 计数={s74_count_decoy}",
+        )
+        # 真正的并列：两个 composer 与 chip 的树距离相同，一个在前一个在后。
+        s74_tie_count = h("flatTie()")
+        s74_tie = h("composerProbe()")
+        record(
+            "S74b 树距离并列时，取 chip 之后的那个而不是之前那个",
+            int(s74_tie_count) == 2
+            and s74_tie.get("ownIsFollowing") is True
+            and s74_tie.get("ownTag") == "composer",
+            f"并列={s74_tie} 计数={s74_tie_count}",
         )
 
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
@@ -1913,7 +1930,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 86
+EXPECTED_SCENARIOS = 87
 
 
 if __name__ == "__main__":
