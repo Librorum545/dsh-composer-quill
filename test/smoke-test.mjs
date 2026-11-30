@@ -4235,11 +4235,11 @@ group('host: stream telemetry')
     return res
   }
 
-  const mkCtx = (produce, id = 's-trace') => {
+  const mkCtx = (produce, id = 's-trace', events = []) => {
     const session = {
       id,
       requestHeader: () => ({ config: { provider: 'p', model: 'trace-model' } }),
-      snapshotEvents: () => [],
+      snapshotEvents: () => events,
     }
     return {
       get: () => undefined,
@@ -4674,6 +4674,12 @@ group('host: stream telemetry')
       assert.match(rows[0].draftHash, /^[0-9a-z]+\.[0-9a-z]+$/)
       assert.equal(Array.from(rows[0].tail).length <= 60, true)
       assert.equal(rows[0].tail.includes('安装器'), true)
+      // Which rules produced this row: a log that mixes two versions pools two
+      // experiments, so the version travels with the line.
+      assert.equal(rows[0].build, host.__test.PLUGIN_BUILD)
+      assert.equal(rows[0].build.length > 0, true)
+      // No assistant message in this transcript, so there is nothing to quote.
+      assert.equal(rows[0].verbs, null)
 
       // The point of the whole feature: the draft itself is never written down.
       await ask('DRAFTMARKER-这一段不该出现在日志里', '，顺便说下是哪个接口超时。', true)
@@ -4687,6 +4693,66 @@ group('host: stream telemetry')
       assert.equal(log.includes('DRAFTMARKER'), false)
       assert.equal(log.includes('这一段不该'), false)
     })
+  })
+
+  await checkAsync('the capture row names the actions the reply asked for', async () => {
+    await withTempState(async (dir) => {
+      const said = '这个我来解释。你跑一下 scripts/install.sh 吧，你的配置我看过了。'
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: said }] } }]
+      const sessionId = 'probe-verbs'
+      await composeStream(
+        mkCtx(function* () {
+          yield { type: 'text-delta', text: '，你先跑安装器，我在这儿等你' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }, sessionId, events),
+        { sessionId, draft: '好', capture: true },
+        mkRes(),
+        new AbortController().signal,
+      )
+      const rows = await readTrace(dir, 'capture', 'composer-quill-probe.log')
+      assert.equal(rows.length, 1)
+      // Only the reply is read: `你的配置` is not an action, and the draft plays no part.
+      assert.equal(Array.isArray(rows[0].verbs), true)
+      assert.equal(rows[0].verbs.includes('跑一下'), true)
+      assert.equal(rows[0].verbs.some((verb) => verb.startsWith('的')), false)
+      // The extractor never quotes the reply wholesale.
+      assert.equal(JSON.stringify(rows[0]).includes('scripts/install.sh'), false)
+    })
+  })
+
+  await checkAsync('a capture-enabled request that finds nothing still leaves a row', async () => {
+    await withTempState(async (dir) => {
+      const sessionId = 'probe-miss'
+      await composeStream(
+        mkCtx(function* () {
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }, sessionId),
+        { sessionId, draft: '好', capture: true },
+        mkRes(),
+        new AbortController().signal,
+      )
+      const rows = await readTrace(dir, 'no-suggestion', 'composer-quill-probe.log')
+      assert.equal(rows.length >= 1, true)
+      const row = rows[rows.length - 1]
+      assert.equal(row.sessionId, sessionId)
+      assert.equal(row.build, host.__test.PLUGIN_BUILD)
+      assert.equal(typeof row.status, 'string')
+      assert.match(row.draftHash, /^[0-9a-z]+\.[0-9a-z]+$/)
+      // The same fingerprint the accepted half will send back.
+      assert.equal(row.draftHash, host.__test.draftFingerprint('好'))
+      // Nothing was offered, so nothing may claim to have been captured.
+      assert.equal((await readTrace(dir, 'capture', 'composer-quill-probe.log')).length, 0)
+    })
+  })
+
+  check('the accepted half of the join is only sent when capture is on', () => {
+    const dock = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+    // The guard and the report share one statement, so read them as a block.
+    const at = dock.indexOf("report('accepted'")
+    assert.equal(at > 0, true)
+    const block = dock.slice(Math.max(0, at - 400), at + 200)
+    assert.equal(block.includes('live.capture === true'), true)
+    assert.equal(block.includes('draftHash(live.draft)'), true)
   })
 }
 

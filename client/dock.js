@@ -293,6 +293,13 @@
             // not scoring — the user accepted something, so suppression ends either way.
             if (learningMatches(shown, latest.current)) recordOutcome(shown.features, true)
             ghost.noteAccepted()
+            // The join key for capture: the Host wrote (sessionId, draftHash) when it
+            // offered this suggestion, so an accepted row is the same pair coming
+            // back. Only when capture is on — otherwise it is a log line nobody asked
+            // for.
+            if (live.capture === true && typeof report === 'function' && typeof live.sessionId === 'string' && live.sessionId !== '') {
+              report('accepted', { sessionId: live.sessionId, draftHash: draftHash(live.draft), path })
+            }
           }
           sendDock({ type: 'undismissed' })
           // Remember the draft the accept produced, so the safety net does not

@@ -285,6 +285,46 @@ function isProbeSession(sessionId) {
  */
 const CAPTURE_TAIL_CHARS = 60
 
+/**
+ * The version this tree is. A capture line is read next to the rules that produced
+ * it: 0.33.16 and 0.34.0 are not the same experiment, and a log that mixes them
+ * silently pools two different questions. A stripped profile without package.json
+ * is not fatal — the line then says nothing rather than something wrong.
+ */
+const PLUGIN_BUILD = (() => {
+  try {
+    return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))?.version ?? '').slice(0, 40)
+  } catch {
+    return ''
+  }
+})()
+
+/** Chars that make a phrase useless as an action word: pronouns, particles, copulas. */
+const ASSISTANT_VERB_SKIP = new Set(['的', '们', '好', '是', '要', '能', '会', '可', '有', '没', '在', '被', '这', '那', '我', '你', '他', '她', '它', '把', '给'])
+const ASSISTANT_VERB_MAX = 5
+
+/**
+ * The actions the last assistant message told the user to do, as short verb
+ * phrases: `你跑一下 scripts/install.sh` gives `跑一下`. Issue #14's third detector
+ * needs exactly this — "does the suggestion repeat a 你<verb> from the reply" — and
+ * fishing it out of the raw reply afterwards is impossible once the log is written.
+ * Only the reply is read; the draft is never involved.
+ */
+function assistantVerbs(events) {
+  const said = lastAssistantText(events)
+  if (said === '') return null
+  /** @type {string[]} */
+  const found = []
+  for (const match of said.matchAll(/你(?:先|再|就|还是)?([\u4e00-\u9fa5]{2,6})/g)) {
+    const phrase = match[1]
+    if (phrase === '' || ASSISTANT_VERB_SKIP.has(phrase[0])) continue
+    if (found.includes(phrase)) continue
+    found.push(phrase)
+    if (found.length >= ASSISTANT_VERB_MAX) break
+  }
+  return found.length === 0 ? null : found
+}
+
 function draftFingerprint(draft) {
   const value = String(draft ?? '')
   let hash = 0x811c9dc5
@@ -295,15 +335,21 @@ function draftFingerprint(draft) {
   return `${value.length.toString(36)}.${hash.toString(36)}`
 }
 
-function captureSuggestion(enabled, { path, mode, draft, text, sessionId }) {
+function captureSuggestion(enabled, { path, mode, draft, text, sessionId, verbs = null, progress = null }) {
   if (enabled !== true) return
   const body = typeof text === 'string' ? text : ''
   if (body.trim() === '') return
   const draftText = String(draft ?? '')
   const tail = body.toLowerCase().startsWith(draftText.toLowerCase()) ? body.slice(draftText.length) : body
   const clean = tail.replace(/\s+/g, ' ').trim()
+  // The negative rows need to know whether this request produced anything, and the
+  // caller is the only place that sees both. Set before the trace so a throw in the
+  // logger cannot make a captured suggestion look like a miss.
+  if (progress !== null && typeof progress === 'object') progress.captured = true
   trace('capture', {
     sessionId: clampSessionId(sessionId),
+    build: PLUGIN_BUILD,
+    verbs: Array.isArray(verbs) && verbs.length > 0 ? verbs : null,
     path,
     mode,
     draftChars: Array.from(draftText).length,
@@ -2203,6 +2249,9 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
   // `first-delta`, so a request that never painted left no line at all — and every
   // latency figure was computed on the survivors.
   let status = 'error'
+  /** What the miss row needs: both are declared inside the try. */
+  let seenEvents = []
+  let cleanDraftForRow = ''
   let effectiveRoute = null
   /** Resolved attachment descriptors, so the terminal line can count them. */
   let attached = []
@@ -2259,7 +2308,9 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
     if (agent === null || agent === undefined) throw httpError('Session is not live in this Host', 409)
     const session = agent.session
     const events = eventsOf(session)
+    seenEvents = events
     const cleanDraft = tailOfDraft(draft)
+    cleanDraftForRow = cleanDraft
     if (cleanDraft.trim() === '') throw httpError('draft is required for a compose request', 400)
     // The route that will actually be used, not the Session's: a model pick or a
     // thinking setting in Settings changes the answer and must change the key.
@@ -2385,6 +2436,19 @@ async function composeStream(ctx, { sessionId, draft, locale, forced, epoch = 0,
     try { res.end() } catch { /* already closed */ }
   } finally {
     clearTimeout(watchdog)
+    // A miss is half the measurement: without it the adoption rate has no denominator
+    // and a week of capture only ever counts the suggestions that did show up.
+    if (capture === true && progress.captured !== true) {
+      trace('no-suggestion', {
+        sessionId: clampSessionId(sessionId),
+        build: PLUGIN_BUILD,
+        path: progress.path,
+        status,
+        verbs: assistantVerbs(seenEvents),
+        draftChars: Array.from(cleanDraftForRow).length,
+        draftHash: draftFingerprint(cleanDraftForRow),
+      })
+    }
     trace('stream-end', {
       sessionId,
       status,
@@ -2510,7 +2574,7 @@ async function composeShortDraft(ctx, session, events, options) {
         // A tail keeps the inline ghost; a rewrite replaces the whole draft.
         const mode = parsedShort.mode === 'append' ? 'append' : 'full'
         send('start', { mode })
-        captureSuggestion(capture, { sessionId, path: 'short', mode, draft: cleanDraft, text: parsedShort.text })
+        captureSuggestion(capture, { sessionId, path: 'short', mode, draft: cleanDraft, text: parsedShort.text, verbs: assistantVerbs(events), progress })
         send('final', { text: parsedShort.text, mode })
         remember(key, { kind: 'compose', text: parsedShort.text, mode, model: short.route })
         send('done', { mode })
@@ -2629,7 +2693,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       // The streamed mode and the parsed mode can disagree (the head was settled
       // before the marker arrived): tell the browser before the authoritative text.
       if (parsed.mode !== streamed) send('start', { mode: parsed.mode })
-      captureSuggestion(capture, { sessionId, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text })
+      captureSuggestion(capture, { sessionId, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text, verbs: assistantVerbs(events), progress })
       send('final', { text: parsed.text, mode: parsed.mode })
       remember(key, { kind: 'compose', text: parsed.text, mode: parsed.mode, model: first.route })
       send('done', { mode: parsed.mode })
@@ -2664,7 +2728,7 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       fallback: 'sentence',
       model: second.route,
     }, NEGATIVE_TTL_MS)
-    captureSuggestion(capture, { sessionId, path: 'sentence', mode: 'append', draft: cleanDraft, text: joinSentence(cleanDraft, sentence) })
+    captureSuggestion(capture, { sessionId, path: 'sentence', mode: 'append', draft: cleanDraft, text: joinSentence(cleanDraft, sentence), verbs: assistantVerbs(events), progress })
     send('final', { text: joinSentence(cleanDraft, sentence), mode: 'append' })
     send('done', { fallback: 'sentence' })
   } catch (error) {
@@ -2837,7 +2901,7 @@ async function computeShortPrediction(ctx, session, events, options) {
     })
     if (parsedShort !== null) {
       const mode = parsedShort.mode === 'append' ? 'append' : 'full'
-      captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'short', mode, draft: cleanDraft, text: parsedShort.text })
+      captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'short', mode, draft: cleanDraft, text: parsedShort.text, verbs: assistantVerbs(events) })
       const value = { kind, text: parsedShort.text, mode, model: short.route }
       remember(key, value)
       return value
@@ -2957,7 +3021,7 @@ async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDr
     minTail: plan.minTail,
   })
   if (parsed !== null) {
-    captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text })
+    captureSuggestion(capture, { sessionId: session?.id ?? session?.sessionId ?? null, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text, verbs: assistantVerbs(events) })
     remember(key, { kind, text: parsed.text, mode: parsed.mode, model: route })
     return { kind, text: parsed.text, mode: parsed.mode, model: route }
   }
@@ -3176,6 +3240,19 @@ async function handlePredict(ctx, token, req, res) {
     const count = Array.isArray(result.candidates) ? result.candidates.length
       : typeof result.text === 'string' ? 1 : 0
     trace('result', { sessionId, kind: result.kind, count, reason: result.reason ?? null, fallback: result.fallback ?? null })
+    if (body.capture === true && count === 0) {
+      trace('no-suggestion', {
+        sessionId: clampSessionId(sessionId),
+        build: PLUGIN_BUILD,
+        path: 'json',
+        status: typeof result.reason === 'string' ? result.reason : 'empty',
+        // The events are looked up inside predict(); this transport does not see them,
+        // and inventing the list here would be worse than saying nothing.
+        verbs: null,
+        draftChars: Array.from(typeof draft === 'string' ? draft : '').length,
+        draftHash: draftFingerprint(draft),
+      })
+    }
     respond(res, 200, result)
   } catch (error) {
     if (error?.[ABORTED] === true) {
@@ -3391,6 +3468,9 @@ async function handleBeacon(token, req, res) {
       keys: typeof body?.keys === 'string' ? body.keys.slice(0, 200) : null,
       hasToken: body?.hasToken === true,
       detail: typeof body?.detail === 'string' ? body.detail.slice(0, 400) : null,
+      // The other half of the capture join: `stage: 'accepted'` + this hash is the
+      // only way to know which offered suggestion was taken.
+      draftHash: typeof body?.draftHash === 'string' ? body.draftHash.slice(0, 40) : null,
       build: typeof body?.build === 'string' ? body.build.slice(0, 40) : null,
     })
     respond(res, 200, { ok: true })
@@ -3504,7 +3584,7 @@ function cacheEntries() {
   }))
 }
 
-export const __test = { COMPOSE_RULES, handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+export const __test = { COMPOSE_RULES, handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 
