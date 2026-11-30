@@ -53,3 +53,7 @@ dev/probes/corpus/
 dev/probes/regress-last.json
 dev/probes/regress-*.json
 dev/probes/score-*.json
+# Probe output carries real conversation text; it stays on this machine.
+dev/probes/*-last.json
+dev/probes/rank-policy-rows.json
+dev/probes/rank-policy-score.json

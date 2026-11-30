@@ -879,6 +879,20 @@ const MIN_GROUNDEDNESS = 0.08
 const GREETING_RE = /^(好的|好[，,！!]|嗯|哦|收到|没问题|ok|okay|sure|got it|thanks|thank you)\b/i
 
 /**
+ * Ranking weights. They are not tuned: 59 real conversations ranked under 0 / 0.3 /
+ * 0.8 / saturated weights produced no gradeable difference (35-46 of ~50 cases pick
+ * the same candidate under every weight, judge sign test p = 0.63-0.79).
+ *
+ * The numbers are therefore chosen on a single rule: *the overlap term must not be
+ * able to outweigh the length preference*. Its whole range (weight * 1) stays below
+ * the length term's whole range, so "sounds like what the assistant just said" can
+ * only break a tie, never overrule "matches how long this person writes". A test
+ * pins that inequality instead of the values.
+ */
+const RANK_LENGTH_WEIGHT = 0.6
+const RANK_OVERLAP_WEIGHT = 0.3
+
+/**
  * Order the model's candidates by how well they fit this user:
  * near their usual length, tied to what the assistant just said, and without
  * greetings they never use. The model's own order breaks ties.
@@ -912,8 +926,8 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   const scored = kept.map((text, index) => {
     const length = Array.from(text).length
     let score = 0
-    if (average > 0) score -= (Math.abs(length - average) / Math.max(8, average)) * 0.6
-    if (lastAssistant !== '') score += overlapScore(text, lastAssistant) * 0.8
+    if (average > 0) score -= (Math.abs(length - average) / Math.max(8, average)) * RANK_LENGTH_WEIGHT
+    if (lastAssistant !== '') score += overlapScore(text, lastAssistant) * RANK_OVERLAP_WEIGHT
     if (profile.usesGreeting === false && GREETING_RE.test(text)) score -= 1.2
     // Keep the model's preference as a small tiebreaker.
     score += (kept.length - index) * 0.01
@@ -3866,7 +3880,7 @@ function cacheEntries() {
 export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

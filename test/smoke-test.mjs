@@ -925,6 +925,27 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(profile.usesGreeting, false)
 })
 
+check('a line that sounds like the assistant cannot outrank the user\'s usual length', () => {
+  const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT } = host.__test
+  // The weights are not tuned (59 real conversations showed no gradeable
+  // difference between 0 and 0.8), so what is pinned is the one rule that made
+  // 0.3 win over 0.8: the overlap term's whole range must stay under the length
+  // term's, or "echoes the assistant" overrules "writes like this person".
+  assert.equal(RANK_OVERLAP_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_OVERLAP_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
+  const profile = { count: 6, avgChars: 14, language: 'zh', usesGreeting: false }
+  const lastAssistant = '把部署日志里所有 HTTP 409 的行挑出来'
+  // Same length as the profile, shares no token with the assistant line.
+  const onLength = '那我们明天再讨论一下这个方案'
+  // Shorter than the profile, and most of its words come from the assistant's own
+  // line — but not as a contiguous run, so the "repeats the assistant" filter keeps
+  // it and the weight decides. (An echo of 0.875 or more would be dropped outright,
+  // which is why this string shares four of five tokens rather than all of them.)
+  const echoish = '日志的几行'
+  const ranked = rankCandidates([echoish, onLength], { profile, lastAssistant, lastUser: '' })
+  assert.equal(ranked[0], onLength, JSON.stringify(ranked))
+  // At the old 0.8 this fixture flips (0.8 - 0.34 beats 0), so the check is a real guard.
+})
+
 check('candidates are ranked by fit, not by model order', () => {
   const { rankCandidates } = host.__test
   const profile = { count: 5, avgChars: 12, language: 'zh', usesGreeting: false }
