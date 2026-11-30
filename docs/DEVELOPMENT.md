@@ -105,7 +105,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。261 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。266 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -243,6 +243,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `cache-...` / `client-row` | 缓存与客户端包探测 |
 
 **附件探针（要花真钱，不进 CI）**：`dev/probes/probe-attachments-live.mjs` 走插件自己的 `composeStream`，把真实图片与文件存进真实附件库，再打到真实模型上。它证明的是单测证明不了的那半步——图片块真的到了模型眼前：同一句草稿「这个截图里的数字是」，带图时补出 `7342`，不带图时只能写出「具体数值」；文件里的仓编号 `KX-7731` 只在带着文件时出现，不带文件时模型会编一个 `C-2024-0871`；读不出正文的二进制文件，模型会回「只能看到附件名称和大小」而不是编内容。跑法：`node dev/probes/probe-attachments-live.mjs`（需要 `~/.dsh/.credentials.yaml` 里的 `sk-…`，DSH 包不在默认位置时用 `DSH_PACKAGES` 指路）。两条正向臂各带一次重试：单条建议偶发地「hedge」过一次（四跑里见过一次文件臂失败），但反向臂只打一发——不带附件时那个值必须一直不出现，重试反而是放水。
+
+改提示词之前先过一遍 [PROMPT_REVIEW.md](PROMPT_REVIEW.md)：那 24 条里标 ★ 的 8 条一条不绿就别合并。
 
 **产品路径重放（issue #14）**：`dev/probes/probe-product-path.mjs` 只替换 `ctx.llm.stream`，其余全走 `produceCompose`——`composePlan` 选 builder、`parseComposed`、`trimEcho`、`rankCandidates` 都是插件自己的代码。`--rules=3312` 会把 `00ebda8:index.js` 取到临时文件再 import，所以两边是同一套逻辑、只换规则；`--runs=` 控次数，`--dry` 不花钱。量之前先看一眼它打印的 `[short]`/`[main]`：一两个字的草稿走 `buildShortDraftPrompt`，重建 prompt 的探针在这里翻过两次车。
 

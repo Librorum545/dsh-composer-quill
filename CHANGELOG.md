@@ -4,6 +4,20 @@
 
 ## 0.33.x
 
+### 未发布
+
+- 新增 `dev/probes/score.mjs`（**目前只在工作区，未入库**，等「三次取多数」那一轮跑完再决定）：让第二个模型按 8 个维度给真实建议打分（总分取最低一维），把理由聚类成「草稿停在半个单位上 / 否定句被丢掉 / 重复末词 / 编具体名字」四种形状，见 `docs/REGRESSION.md` 第六节。
+- 按这些理由加过七行提示词，实测**没有用还伤到了好例子**（同一批输出判两次差 0.16，同一份代码重跑差 0.4–0.8），已全部撤回；留下的三处是与判分无关的机制修复：外语片段按草稿语言续写、裸 `nothing` 当跳过、兜底句子不得重述草稿。
+
+- 新增 `docs/REGRESSION.md` 与「真实对话回归」：`collect-corpus.py` 用日志里的 `capture` 行（尾巴 60 字 + 草稿指纹）在真实转录里找回被采纳的建议，`collect-truncated.py` 从同一批转录截出「继续输入」样本，`regress.mjs` 只换 `ctx.llm.stream`、其余全走产品路径，逐条打印真实输出并给出七项判据，`--replay` 可重判旧输出。第一次跑 14 条时探针把流式 `delta` 当成结果，报出「回声 6/14」——那是探针的错，产品只认 `final`；改成只判 `final` 里的建议本身后是 0 回声。真正抓到的是另一处：主路径的重述被拒绝后，**句子兜底又把重述拼回草稿前面**，屏幕上写两遍。顺带按 `把 release `／`releasenotes` 这个形状把「重述」判据改成只忽略尾部空白（标点算真改动），并把裸 `nothing` 加进 skip 词表；三处各配一条会红的检查，266 条单测全过。已知未解：模型改一个词再重述（`同时也在` → `同时也想`）仍会近似重复，归到 issue #17 的相似度闸门。
+- 按 `docs/PROMPT_REVIEW.md` 把现有提示词逐条过了一遍，**24 条里 5 条没打勾**（另 2 条只算部分满足），四条改动：
+  - **规则只留一处**（B1）：`buildShortDraftPrompt` 以前在 user 消息里重写了一遍输出契约（`output ONLY the text to append (3 to 20 characters)`、`Plain text, no labels, no quotes`、`REWRITE` 上限 24 字），而系统规则里给的是 120 字上限——同一件事两处规定、两个数字。现在契约只在 `COMPOSE_RULES`：尾巴上限改成「请求里给的那个数，没给就是 120」，短路径改用 `SHORT_RULES`（`COMPOSE_RULES` 再加一行：太短时 Case B 是一整句短消息、不是修错）。
+  - **user 消息只放数据**（B3）：短请求现在只有 `Language: Chinese` 与 `Limits: {"tail":20,"rewrite":24}` 两条数据；`composePrompt` 的 `Write in English — this is the user's language setting, so…` 也换成同样形状的 `Language: English`。规则里新增一句说明这两个字段怎么用。
+  - **句子兜底也标注了对方**（A2）：`SENTENCE_RULES` 原来只说「a message to the assistant」，转录块没有任何角色标注；现在多一句「转录里的助手行是对方、永不是自己」。这条路径此前**零覆盖**（F2），断言就写在这里。
+  - **缓存键带规则版本**（E4）：键尾追加 `PLUGIN_BUILD`。此前只靠「换规则必然重启、内存缓存被清空」这条隐式理由成立。
+- 三处变异各自打红后还原：删掉 `SENTENCE_RULES` 的角色句 → 角色检查红；把祈使句与 `3 to 20` 塞回短请求 → 3 条红；从 `cacheKey` 去掉 `PLUGIN_BUILD` → 缓存键检查红。`npm test` 261 → **263**，场景 83/83 不变（提示词是宿主侧，夹具不碰模型）。
+- `dev/probes/ab-prompt.mjs` 头部写明它只比较提示词变体；量「产品是不是变好了」要用 `dev/probes/probe-product-path.mjs`（F1）。
+
 ### 0.33.17
 
 - 「抓取建议尾巴」补齐了 [issue #14](https://github.com/yugyq/dsh-composer-quill/issues/14) 里点名的三样，否则开一周也只能拿到半个样本：`capture` 行现在带**规则版本**（`build`，取自 `package.json`，免得两个版本的行被合并统计）、**上一条助手消息里的 `你<动作>` 短词**（`verbs`，最多 5 条，只读助手那段、不碰草稿，供「尾巴是否复述了助手派活」这条判据用）；没出建议的请求会写一行 **`no-suggestion`**（`status`、`draftHash`、`verbs`），采纳时浏览器发一条 `accepted` beacon 带会话号与草稿哈希——三者用 `(sessionId, draftHash)` 对齐，不需要新造请求 id，采纳率才有分母。四条新检查（动词抽取只读助手、行上带版本、无建议也留一行且指纹一致、采纳半边只在开关打开时发）与四次变异（动词恒 null、负样本行改死代码、版本恒空、去掉开关判断）各自打红。

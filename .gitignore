@@ -47,3 +47,9 @@ dev/ab-prompt-last.json
 !assets/
 !assets/*.png
 !dev/probes/attachments-shot.png
+
+# 真实对话语料：里面有用户的原话，只留在本机
+dev/probes/corpus/
+dev/probes/regress-last.json
+dev/probes/regress-*.json
+dev/probes/score-*.json

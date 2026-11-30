@@ -299,6 +299,10 @@ const shippedVariants = [
   { id: 'F-after', system: shipped.COMPOSE_RULES, build: shippedNow },
 ]
 
+// Scope: this file compares prompt *variants* against each other. For "did the
+// shipped prompt get better", use dev/probes/probe-product-path.mjs instead — it only
+// swaps ctx.llm.stream, so the prompt is the one the product really sends.
+// (PROMPT_REVIEW F1; two probes once disagreed here by each rebuilding the prompt.)
 const variants = [
   { id: 'A-classic', system: classicRules, build: classicPrompt },
   { id: 'B-lean', system: leanRules, build: leanPrompt },
