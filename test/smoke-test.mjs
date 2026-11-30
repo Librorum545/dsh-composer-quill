@@ -414,9 +414,10 @@ check('a one-character draft is asked for a full short sentence', () => {
     language: 'zh',
   })
   assert.ok(prompt.includes('"帮"'), 'the draft must be quoted into the prompt')
-  assert.ok(/3 to 20/.test(prompt), 'the answer length must be spelled out')
-  assert.ok(prompt.includes('Chinese'), 'the language setting must reach the prompt')
-  assert.ok(/not generic filler/.test(prompt), 'the filler ban is what stops "帮我。"')
+  // The limits are data now: one place states the contract, the request only names numbers.
+  assert.ok(prompt.includes('Limits: {"tail":20,"rewrite":24}'), 'the answer length must be spelled out')
+  assert.ok(prompt.includes('Language: Chinese'), 'the language setting must reach the prompt')
+  assert.ok(/instead of generic filler/.test(host.__test.COMPOSE_RULES), 'the filler ban is what stops "帮我。"')
 })
 {
   const draft = '帮我看看这个报错是怎么回事。'
@@ -3126,12 +3127,40 @@ group('host: compose prompt')
     assert.equal(prompt.includes('it is not your line'), true)
     // The short-draft prompt carries the same correction, because it has the same block.
     const short = api.buildShortDraftPrompt({ draft: '帮', context: '[]', digest: null, assistant: '好的', style: null, language: 'zh' })
-    assert.equal(short.includes('the assistant above is the other party'), true)
+    assert.equal(short.includes('it is not your line'), true)
+    // The sentence fallback used to carry no roles at all: the transcript block named
+    // neither side, so its answer could be written as the assistant.
+    assert.equal(api.SENTENCE_RULES.includes('the assistant lines are the other party, never yours'), true)
   })
 
   check('a tail that only adds a closing remark is not worth writing', () => {
     assert.equal(api.COMPOSE_RULES.includes('Add only information the conversation does not already contain'), true)
     assert.equal(api.COMPOSE_RULES.includes('closing remark, a pleasantry or a restatement'), true)
+  })
+
+  check('the request carries data, the rules carry the contract', () => {
+    // PROMPT_REVIEW B1/B3: the short prompt used to restate the output contract in the
+    // user turn, and its 20-character limit disagreed with the 120 in the rules.
+    const api = host.__test
+    const short = api.buildShortDraftPrompt({ draft: '帮', context: '[]', digest: null, assistant: '', style: null, language: 'zh' })
+    for (const order of ['output ONLY', 'Plain text', 'If the draft genuinely', 'Finish the message']) {
+      assert.equal(short.includes(order), false, `the short prompt must not carry orders: ${order}`)
+    }
+    assert.equal(api.SHORT_RULES.startsWith(api.COMPOSE_RULES), true, 'the short rules are the same rules plus one')
+    assert.equal(api.SHORT_RULES.split('\n').length - api.COMPOSE_RULES.split('\n').length, 1)
+    // The contract states the limit once, referring to the number in the request.
+    assert.equal(api.COMPOSE_RULES.includes('within the tail limit the request names'), true)
+    assert.equal(api.COMPOSE_RULES.includes('shorter than 120 characters'), false)
+    const main = api.composePrompt({ draft: '帮我把这段日志整理一下', context: '[]', digest: null, style: null, assistant: '', settingLanguage: 'zh' })
+    assert.equal(main.includes('Limits:'), false, 'the main request names no limits, so the default stands')
+  })
+
+  check('a rule change is part of the cache key', () => {
+    // E4: the rules live in the key, so a build that changes them cannot replay an
+    // answer produced under the old ones — even before the restart rule is considered.
+    const api = host.__test
+    const key = api.cacheKey('s', 'compose', '草稿', [], { provider: 'p', model: 'm' })
+    assert.equal(key.endsWith('|' + api.PLUGIN_BUILD), true, key)
   })
 
   check('the prompt is a pure function of its inputs', () => {
@@ -3140,14 +3169,27 @@ group('host: compose prompt')
 
   check('an unknown locale does not claim Chinese', () => {
     const prompt = api.composePrompt({ ...base, settingLanguage: '' })
-    assert.equal(prompt.includes("the user's language"), true)
-    assert.equal(prompt.includes('this is the user\'s language setting, so the completion'), true)
+    assert.equal(prompt.includes("Language: the user's language"), true)
+    assert.equal(prompt.includes('Language: Chinese'), false)
   })
 
   check('a cross-language draft asks for the Case B translation', () => {
     const prompt = api.composePrompt({ ...base, draft: '帮我把这段日志整理一下', settingLanguage: 'en' })
-    assert.equal(prompt.includes('REWRITE:'), true)
-    assert.equal(prompt.includes('translated into English'), true)
+    assert.equal(prompt.includes('this is Case B: translate it'), true)
+    assert.equal(prompt.includes('Language: English'), true)
+  })
+
+  check('a bare keyword keeps its own language, a real sentence gets translated', () => {
+    // The judge scored 1/5 on `paint ` + a Chinese tail: a keyword is not a message to
+    // translate. A whole sentence in the other language still is (the check above).
+    const fragment = api.languageHint('paint ', 'zh')
+    assert.equal(fragment.includes('Language: English'), true)
+    assert.equal(fragment.includes('fragment in another language'), true)
+    assert.equal(fragment.includes('do not translate it'), true)
+    assert.equal(fragment.includes('this is Case B'), false)
+    const sentence = api.languageHint('I want to add a probe for the judge path in this repo ', 'zh')
+    assert.equal(sentence.includes('this is Case B: translate it'), true)
+    assert.equal(api.languageHint('帮我看下这个报错', 'zh'), 'Language: Chinese')
   })
 
   check('a very short draft takes the short prompt, not a hidden branch', () => {
@@ -3243,7 +3285,7 @@ group('host: one question for both transports')
     const both = await askBoth('帮', ['看看日志。'], { reasoningEffort: 'high' })
     assert.deepEqual(both.json[0], both.sse[0])
     assert.equal(both.sse[0].reasoningEffort, 'off', 'the short branch ignores the thinking setting')
-    assert.equal(both.sse[0].prompt.includes('3 to 20'), true, 'the short prompt is the one asked')
+    assert.equal(both.sse[0].prompt.includes('Limits: {"tail":20,"rewrite":24}'), true, 'the short prompt is the one asked')
   })
 
   await checkAsync('the append-a-sentence fallback is the same question over SSE and JSON', async () => {
@@ -4385,6 +4427,53 @@ group('host: stream telemetry')
     assert.equal(finals.length, 1)
     assert.equal(finals[0].text, '先看下 auth.test.ts 那条，找出报错的那几行。')
     assert.equal(res.frames().includes('那条那条'), false, 'the echo never reaches the browser')
+  })
+
+  await checkAsync('a fallback sentence that restates the draft is not painted twice', async () => {
+    // Measured on a real run: the compose reply restated the draft and was rejected,
+    // then the sentence fallback handed back the same restatement, and joining it
+    // painted `发版前把 release` twice. The fallback has the same guard as the tail.
+    const draft = '发版前把 release 先给我看一眼'
+    let call = 0
+    const res = mkRes()
+    await composeStream(
+      mkCtx(() => {
+        call += 1
+        // First reply is punctuation only, which the tail parser refuses; the second
+        // (the sentence fallback) hands the draft straight back.
+        const text = call === 1 ? '？' : draft
+        return (function* () {
+          yield { type: 'text-delta', text }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      }),
+      { sessionId: 's-trace', draft },
+      res,
+      new AbortController().signal,
+    )
+    assert.equal(call, 2, 'the fallback really ran')
+    assert.equal(res.frames().includes('event: final'), false, 'no suggestion is painted')
+  })
+
+  check('a draft ending in a space still matches, but a trailing period does not', () => {
+    const { restatesDraft } = host.__test
+    // The user asked for trailing whitespace only: a model that continues from
+    // `把 release ` with `releasenotes…` restated the same words, glued.
+    assert.equal(restatesDraft('发版前把 releasenotes 先拟个草稿', '发版前把 release '), true, 'glued is a restatement')
+    // Punctuation is a real edit, so it must not be normalised away: with the old
+    // `[\s。！？…]+$` strip, `好。` and `好` compared equal and the tail was dropped.
+    assert.equal(restatesDraft('好。', '好'), false, 'a period is a real difference')
+    assert.equal(restatesDraft('好', '好'), true)
+  })
+
+  check('the bare word nothing is a skip, not a suggestion', () => {
+    const { isSkipWord } = host.__test
+    for (const word of ['nothing', 'nothing.', 'NOTHING', 'none', 'skip', '  noop ', '不需要', '无需修改']) {
+      assert.equal(isSkipWord(word), true, word)
+    }
+    for (const word of ['no-thing', 'nothing to add here', '跳过', '好了']) {
+      assert.equal(isSkipWord(word), false, word)
+    }
   })
 
   await checkAsync('a stream the browser abandons is recorded as cancelled', async () => {
