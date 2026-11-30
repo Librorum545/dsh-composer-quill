@@ -299,28 +299,102 @@ const PLUGIN_BUILD = (() => {
   }
 })()
 
-/** Chars that make a phrase useless as an action word: pronouns, particles, copulas. */
-const ASSISTANT_VERB_SKIP = new Set(['的', '们', '好', '是', '要', '能', '会', '可', '有', '没', '在', '被', '这', '那', '我', '你', '他', '她', '它', '把', '给'])
+/**
+ * Action words a reply can hand to the user. Issue #14's third detector asks "does
+ * the suggestion repeat a 你<verb> from the reply", and that only works if the verb
+ * is a verb: a blind 2–6 character window turned `看下这个报错` into `看下这个报错`
+ * and `你别急` into `急`, which no tail would ever contain.
+ *
+ * Single characters are only listed when they cannot be half of an ordinary noun
+ * (`开` and `关` are, so they are out; `跑`, `查`, `发` are in). Longest first, so
+ * `确认` wins over `确`.
+ */
+const ASSISTANT_VERB_WORDS = [
+  '跑一遍', '跑一下', '重跑', '重试', '重装', '复现', '核对', '统计', '排序', '复制',
+  '粘贴', '安装', '卸载', '升级', '降级', '检查', '验证', '导出', '导入', '打包',
+  '发布', '对齐', '汇总', '整理', '确认', '备份', '回滚', '重启', '部署', '执行',
+  '运行', '提交', '合并', '打开', '关闭', '登录', '更新', '同步', '迁移', '清理',
+  '打印', '过滤', '测量', '拆分', '缩减', '查询', '改成', '改掉', '删掉', '加上',
+  '写上', '补上', '拉取', '重命名', '回退', '跑', '装', '试', '改', '看', '查',
+  '写', '读', '发', '贴', '推', '删',
+]
+
+/** What may follow the verb and still be the same action, never a new clause. */
+const ASSISTANT_VERB_SUFFIXES = ['一下', '一遍', '一次', '看看', '试试', '下', '完', '好', '成', '到', '掉', '上', '来']
+
+/** Mood, politeness and sequencing: skipped so the verb behind them is found. */
+const ASSISTANT_VERB_LEAD = '(?:先|再|就|还是|也|都|还|去|来|请|帮我|帮忙|顺便|顺手|记得|别|不要|一定要|尽量)*'
+
+const ASSISTANT_ENGLISH_VERBS = [
+  'roll back', 'run', 'check', 'paste', 'send', 'open', 'try', 'rebuild', 'restart',
+  'install', 'update', 'fix', 'merge', 'push', 'commit', 'delete', 'add', 'write',
+  'read', 'move', 'copy', 'rename', 'deploy', 'verify', 'confirm', 'measure', 'revert',
+  'apply', 'close', 'reboot', 'reproduce', 'collect', 'count', 'list', 'grep',
+]
+
 const ASSISTANT_VERB_MAX = 5
 
+/** Longest alternative first: `确认` must win over `确`, `roll back` over `roll`. */
+const verbAlternation = (words) => words.slice().sort((a, b) => b.length - a.length).join('|')
+
+// Anywhere in a sentence that mentions the user: `你别急，先备份一下数据库` puts the
+// action after the comma, and a 你-anchored pattern would miss it.
+const ASSISTANT_VERB_PATTERN = new RegExp(
+  // `看到`, `试过`, `记得` are not actions: the character after the verb decides.
+  // `了` is an instruction when a particle follows it (`改了吧`) and a past tense
+  // when it does not (`你改了吗`), so only the bare form is blocked.
+  `(${verbAlternation(ASSISTANT_VERB_WORDS)})(?!过|着|到|见|起|的|了(?![吧啊嘛]))((?:${verbAlternation(ASSISTANT_VERB_SUFFIXES)})?)`,
+  'g',
+)
+
+/** A question about whether the user did something is not an instruction to do it. */
+const ASSISTANT_QUESTION = /^你(?:有没有|是不是|是否|会不会|要不要|为什么|多久|哪里|哪个)/
+
+const ASSISTANT_IMPERATIVE_PATTERN = new RegExp(
+  `^\\s*(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
+  'i',
+)
+
+const ASSISTANT_ENGLISH_PATTERN = new RegExp(
+  `\\b(?:you|You)(?: should| can| could| may| might| will| just| first| then| now)*`
+  + `\\s+(${verbAlternation(ASSISTANT_ENGLISH_VERBS)})\\b(\\s+(?:it|that|this))?`,
+  'g',
+)
+
 /**
- * The actions the last assistant message told the user to do, as short verb
- * phrases: `你跑一下 scripts/install.sh` gives `跑一下`. Issue #14's third detector
- * needs exactly this — "does the suggestion repeat a 你<verb> from the reply" — and
- * fishing it out of the raw reply afterwards is impossible once the log is written.
- * Only the reply is read; the draft is never involved.
+ * The actions the last assistant message told the user to do, as short phrases:
+ * `你跑一下 scripts/install.sh` gives `跑一下`, `你把 timeout 改成 30` gives `改成`,
+ * `You should check the gateway logs` gives `check`. Only sentences that address the
+ * user are read; the draft is never involved, and nothing longer than a verb phrase
+ * is quoted.
  */
 function assistantVerbs(events) {
   const said = lastAssistantText(events)
   if (said === '') return null
   /** @type {string[]} */
   const found = []
-  for (const match of said.matchAll(/你(?:先|再|就|还是)?([\u4e00-\u9fa5]{2,6})/g)) {
-    const phrase = match[1]
-    if (phrase === '' || ASSISTANT_VERB_SKIP.has(phrase[0])) continue
-    if (found.includes(phrase)) continue
-    found.push(phrase)
-    if (found.length >= ASSISTANT_VERB_MAX) break
+  const add = (phrase) => {
+    const clean = phrase.trim()
+    if (clean === '' || found.includes(clean) || found.length >= ASSISTANT_VERB_MAX) return
+    found.push(clean)
+  }
+  for (const sentence of said.split(/[。！？；\n]+/)) {
+    if (!sentence.includes('你')) continue
+    if (ASSISTANT_QUESTION.test(sentence.trim())) continue
+    for (const match of sentence.matchAll(ASSISTANT_VERB_PATTERN)) {
+      add((match[1] ?? '') + (match[2] ?? ''))
+    }
+  }
+  // An English imperative needs no pronoun: `Run scripts/install.sh` is the ask.
+  for (const sentence of said.split(/[.!?;\n]+/)) {
+    const imperative = ASSISTANT_IMPERATIVE_PATTERN.exec(sentence.trim())
+    if (imperative !== null) add(`${String(imperative[1]).toLowerCase()}${(imperative[2] ?? '').trim() === '' ? '' : ` ${imperative[2].trim()}`}`)
+  }
+  for (const match of said.matchAll(ASSISTANT_ENGLISH_PATTERN)) {
+    const verb = match[1] ?? ''
+    const object = (match[2] ?? '').trim()
+    if (verb === '') continue
+    add(object === '' ? verb : `${verb} ${object}`)
   }
   return found.length === 0 ? null : found
 }

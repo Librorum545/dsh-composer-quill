@@ -26,7 +26,7 @@ All three live in one state directory: `$DSH_PROFILE_DIR` when a profile is set,
 | File | Contents |
 | --- | --- |
 | `<state>/composer-quill.log` | JSONL diagnostics: request shapes, cache hits, result counts, timings. Prompts and drafts are not written here; the digest and style summary are not either. |
-| `<state>/capture` lines | Only when the user turns on Capture suggestion tails: one line per suggestion with the first 60 characters of its tail, the draft length and a hash of the draft, the plugin build, the `你<verb>` phrases taken from the previous assistant message, plus one `no-suggestion` row when nothing was offered and an `accepted` beacon (session id + draft hash) when one was taken. The draft text itself is never written, no assistant text is quoted beyond those short verb phrases, and nothing is sent anywhere. |
+| `<state>/capture` lines | Only when the user turns on Capture suggestion tails: one line per suggestion with the first 60 characters of its tail, the draft length and a hash of the draft, the plugin build, the short verb phrases (`跑一下`, `check`) taken from the previous assistant message, plus one `no-suggestion` row when nothing was offered and an `accepted` beacon (session id + draft hash) when one was taken. The draft text itself is never written, no assistant text is quoted beyond those short verb phrases, and nothing is sent anywhere. |
 | `<state>/composer-quill-usage.json` | Call counts, token counts, and a cost figure in micro-USD. Numbers only. |
 | `<state>/composer-quill-cache.json` | The suggestions themselves, in plain text, so a restart does not re-pay for a suggestion you already saw. Cleared on request. |
 

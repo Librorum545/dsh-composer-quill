@@ -4720,6 +4720,45 @@ group('host: stream telemetry')
     })
   })
 
+  check('the action words are verbs, not whatever follows 你', () => {
+    // A 2–6 character window produced `看下这个报错`, `你别急` → `急` and `标`/`数`
+    // from ordinary nouns: no tail would ever repeat those, so the detector the
+    // phrases exist for would fire on noise and stay quiet on the real cases.
+    // These are the shapes that made it wrong, kept as a table.
+    const cases = [
+      ['你跑一下 scripts/install.sh 吧，装完把输出贴给我。', ['跑一下', '装完', '贴']],
+      ['你先看下这个报错，然后告诉我是不是配置问题。', ['看下']],
+      ['你把 config.yaml 里的 timeout 改成 30。', ['改成']],
+      ['你再试一次，如果还失败就回滚。', ['试一次', '回滚']],
+      ['你去查一下 /var/log/app.log 的最后 200 行。', ['查一下']],
+      ['你把那段日志按时间排序后发我。', ['排序', '发']],
+      ['你确认一下这个接口是不是走网关。', ['确认一下']],
+      // The action is after the comma: a 你-anchored window missed it entirely.
+      ['你别急，先备份一下数据库。', ['备份一下']],
+      ['你记得把 PR 的标题改短一点。', ['改']],
+      // `改了吧` is an instruction; `改了吗` would be a question, and 了 is bare there.
+      ['你顺手把 README 的数字也改了吧。', ['改']],
+      ['你的配置没问题。', []],
+      ['你们那边是不是有代理？', []],
+      ['你好，我看到日志了。', []],
+      ['你是说 409 那个错误吗？', []],
+      ['这个你看下是不是缓存问题。', ['看下']],
+      ['我能看到的是副本延迟。', []],
+      ['你有没有试过重启？', []],
+      ['他把日志发我了。', []],
+      ['你先别动生产环境。', []],
+      ['You should check the gateway logs, then tell me the count.', ['check']],
+      ['Could you paste the last 200 lines of the build log?', ['paste']],
+      ['Run scripts/install.sh and paste the output here.', ['run']],
+      ["I'll take care of the Windows job and push a fix.", []],
+      ['谢谢你，我看到结果了。', []],
+    ]
+    for (const [said, expected] of cases) {
+      const events = [{ type: 'assistant/message', data: { content: [{ type: 'text', text: said }] } }]
+      assert.deepEqual(host.__test.assistantVerbs(events) ?? [], expected, `verbs for ${said}`)
+    }
+  })
+
   await checkAsync('a capture-enabled request that finds nothing still leaves a row', async () => {
     await withTempState(async (dir) => {
       const sessionId = 'probe-miss'
