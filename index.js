@@ -601,6 +601,11 @@ function transcriptOf(events, options = {}) {
     if (value === null) continue
     let serialized = JSON.stringify(value)
     let remaining = maxChars - size - 1
+    // No room left for anything worth reading: keep what is already picked. Without
+    // this, a newest row that alone exceeds the budget leaves `remaining` negative,
+    // every later row is shortened to the 40-character floor and still kept, and the
+    // budget is exceeded by a factor of two.
+    if (remaining <= 60 && picked.length > 0) break
     if (serialized.length > remaining) {
       // Keep the newest turn even when it alone exceeds the budget: an answer
       // without the question is worse than a shortened question.

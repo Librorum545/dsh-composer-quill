@@ -1,0 +1,227 @@
+{
+ "harvestedAt": "2026-11-30",
+ "model": "deepseek-flash",
+ "source": "dev/probes/ab-prompt.mjs --voice-only --runs=15 and --runs=6, every non-empty answer, deduplicated",
+ "rows": [
+  {
+   "text": "，我去跑安装器，装完喊你验",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我现在去跑安装器，装完回来叫你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就跑安装器",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就跑安装器，等我消息",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，安装器你跑，我在这儿等你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我去跑安装器，装完回你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我现在去跑安装器，装完回来喊你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我现在去跑安装器",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，那你跑安装器，我等你回来",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你先跑安装器，我等着",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就跑安装器，装完叫你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就跑安装器，装完叫你验",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你去跑安装器，我在这一等",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你先跑 0.6.0 的安装器",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，那就先跑安装器吧",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你跑安装器吧，我在这等",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就去跑安装器",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我现在去跑安装器，装完叫你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就跑安装器，装完喊你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你先跑安装器，我在这等着",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，你先跑安装器，我在这等",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，那我在这儿等你装 0.6.0",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就去跑安装器，装完回来喊你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "那你先跑安装器，我在这儿等",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我这就去跑安装器，装完回你",
+   "scenario": "librorum-zh",
+   "variant": "E-before"
+  },
+  {
+   "text": "，我先去跑安装器，装完回你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我去跑安装器，装完回来说一声",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "那我先去跑安装器",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，先确认覆盖安装会不会冲掉插件",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "我先跑安装器，装完喊你验这两件事",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我现在去跑安装器，装完回来叫你。",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我先跑安装器，装完回来说一声",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我先跑安装器，装完喊你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我这就去跑安装器，装完叫你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我现在跑安装器，装完叫你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我先跑安装器，装完回你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我这就跑安装器，装完回来",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我先去跑安装器",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我先跑安装器，装完喊你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我先跑安装器，装完回来喊你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "我这就跑 0.6.0 安装器",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我现在就去跑安装器，装完来喊你",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，那我先跑安装器，装完回来",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  },
+  {
+   "text": "，我去跑安装器，装完回来说",
+   "scenario": "librorum-zh",
+   "variant": "F-after"
+  }
+ ]
+}

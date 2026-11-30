@@ -2051,9 +2051,13 @@ check('settings row leads with the keyboard group and drops the old subtitle', (
   ]) {
     assert.ok(flat.includes(label), `missing ${label}`)
   }
-  // The language option is "follow system (zh-CN)", half-width parens only.
-  assert.ok(flat.includes('settings.language.auto ('), 'half-width space + paren')
-  assert.ok(!flat.includes('settings.language.auto（'), 'no full-width paren')
+  // The language option is "follow system (zh-CN)": the label carries the resolved
+  // locale through a placeholder, and the parentheses stay half-width in both languages.
+  assert.ok(flat.includes('settings.language.autoWith'), 'the option uses the placeholder label')
+  const prelude = readFileSync(new URL('../client/prelude.js', import.meta.url), 'utf8')
+  for (const line of prelude.split('\n').filter((entry) => entry.includes("'settings.language.autoWith'"))) {
+    assert.ok(line.includes('({locale})'), `half-width parens: ${line.trim()}`)
+  }
 })
 
 /** Find the props of the first node carrying a data marker, for style contracts. */
@@ -5522,6 +5526,95 @@ group('every rule table has one check that would notice a missing row')
     assert.deepEqual(actual, expected)
   })
 }
+
+/* eslint-disable no-unused-expressions -- appended block, keeps the file's check() style */
+group('the gaps that were left open are closed by a check, not by a note')
+
+// The three notes said: i18n dead keys, the transcript budget's effective length,
+// and meta samples written by hand instead of harvested. Each now has a check that
+// goes red when the note becomes true again.
+
+check('no translation key is dead', () => {
+  const clientDir = new URL('../client/', import.meta.url)
+  const prelude = readFileSync(new URL('prelude.js', clientDir), 'utf8')
+  const files = readdirSync(clientDir).filter((name) => name.endsWith('.js') && name !== 'prelude.js')
+  // The dictionaries are the entries; anything quoted in a source file is a use.
+  const isEntry = (line) => /^\s*'[a-zA-Z][\w.]*':\s*'/.test(line)
+  const outside = [prelude.split('\n').filter((line) => !isEntry(line)).join('\n')]
+  for (const name of files) outside.push(readFileSync(new URL(name, clientDir), 'utf8'))
+  const sources = outside.join('\n')
+  const keys = [...new Set([...prelude.matchAll(/^\s*'([a-zA-Z][\w.]*)':\s*'/gm)].map((match) => match[1]))]
+  // `settings.keys.<field>` is built from DEFAULT_KEYS, so its uses are not literals.
+  const dynamic = keys
+    .filter((key) => key.startsWith('settings.keys.') && sources.includes('settings.keys.${'))
+    .map((key) => key.slice('settings.keys.'.length))
+  const dead = keys.filter((key) => !sources.includes(`'${key}'`) && !dynamic.includes(key.slice('settings.keys.'.length)))
+  assert.deepEqual(dead, [], `dead translation keys: ${dead.join(', ')}`)
+  // A dynamic key still has to name a value DEFAULT_KEYS can produce.
+  const storeSource = readFileSync(new URL('store.js', clientDir), 'utf8')
+  const block = storeSource.match(/DEFAULT_KEYS\s*=\s*Object\.freeze\(\{([^}]*)\}\)/)?.[1] ?? ''
+  const fields = [...block.matchAll(/(\w+)\s*:/g)].map((match) => match[1])
+  assert.equal(fields.length >= 3, true)
+  // Under this prefix some keys are field labels (accept/dismiss/manual) and some are
+  // static copy (the recorder's own states). Only the ones nobody quotes are field
+  // labels, so only those have to name a field.
+  for (const key of keys.filter((entry) => entry.startsWith('settings.keys.') && !sources.includes(`'${entry}'`))) {
+    assert.equal(fields.includes(key.slice('settings.keys.'.length)), true, `${key} has no field in DEFAULT_KEYS`)
+  }
+})
+
+check('the transcript budget is a limit the trim actually enforces', () => {
+  const events = []
+  for (let index = 0; index < 400; index += 1) {
+    events.push({ type: 'user/message', data: { content: [{ type: 'text', text: `第 ${index} 条问题` }] } })
+    events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: `第 ${index} 条回答` }] } })
+  }
+  const plan = host.__test.composePlan('一段足够长的草稿，用来确认它走的是主路径而不是短草稿')
+  assert.deepEqual(plan.context, host.__test.CONTEXT_BUDGET.main)
+  const text = host.__test.transcriptOf(events, plan.context)
+  const rows = JSON.parse(text)
+  assert.equal(rows.length <= host.__test.CONTEXT_BUDGET.main.rows, true, `rows ${rows.length}`)
+  assert.equal(Array.from(text).length <= host.__test.CONTEXT_BUDGET.main.chars, true, `chars ${Array.from(text).length}`)
+  // The newest row has to survive: an answer without its question is worse than a trim.
+  assert.equal(rows[rows.length - 1].text, '第 399 条回答')
+
+  // The newest message alone can exceed the budget; it is then shortened, not dropped —
+  // and the rows behind it must not squeeze in at the 40-character floor. That is the
+  // shape that used to blow the budget out by a factor of two: one huge newest row
+  // leaves no room, and every older row was still accepted as a 40-character stub.
+  const hugeEvents = events.slice(0, 200)
+  hugeEvents.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: '很'.repeat(8000) }] } })
+  const shortened = host.__test.transcriptOf(hugeEvents, plan.context)
+  assert.equal(Array.from(shortened).length <= host.__test.CONTEXT_BUDGET.main.chars, true, `chars ${Array.from(shortened).length}`)
+  // shorten() marks the cut in the middle of the row, head and tail both kept.
+  assert.equal(JSON.parse(shortened).at(-1).text.includes('[… omitted …]'), true, 'the newest row is the shortened one')
+})
+
+check('the meta samples are the ones the model actually produced', () => {
+  // Harvested from real runs, committed as a file: `dev/probes/meta-corpus.json`.
+  // Every answer in it was shown to be a suggestion, so none of it is a meta answer.
+  const corpus = JSON.parse(readFileSync(new URL('../dev/probes/meta-corpus.json', import.meta.url), 'utf8'))
+  assert.equal(Array.isArray(corpus.rows), true)
+  assert.equal(corpus.rows.length >= 40, true, `corpus rows ${corpus.rows.length}`)
+  const misfiled = corpus.rows.filter((row) => host.__test.looksLikeMeta(String(row.text)))
+  assert.deepEqual(misfiled.map((row) => row.text).slice(0, 3), [])
+
+  // The positive samples are the two recorded in the change log when the bug was found,
+  // so the provenance is a file in this repo rather than a sentence written for the test.
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
+  const recorded = [
+    { quote: 'The draft is already complete', text: 'The draft is already complete.' },
+    { quote: '无需补充', text: '无需补充。' },
+  ]
+  for (const entry of recorded) {
+    assert.equal(changelog.includes(entry.quote), true, `no record of “${entry.quote}” in CHANGELOG.md`)
+    assert.equal(host.__test.looksLikeMeta(entry.text), true, `not rejected: ${entry.text}`)
+  }
+  // In production the sentence arrives glued to a real tail, not alone.
+  assert.equal(host.__test.looksLikeMeta('你重新登录就行。The draft is already complete.'), true)
+  assert.equal(host.__test.looksLikeMeta('你重新登录就行，不用改配置。'), false)
+})
+
 
 const summary = [
   '',

@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.33.16'
+    const BUILD = '0.33.17'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -156,10 +156,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.holidayNote': '节假日按工作日计价',
       'usage.reset': '重置累计',
       'usage.loading': '读取中…',
-      'usage.failed': '读取失败',
       'usage.failedDetail': '读取失败：{detail}',
       'settings.unitMs': '毫秒',
-      'settings.language.autoWith': '自动（{locale}）',
+      'settings.language.autoWith': '跟随系统 ({locale})',
       'settings.next': '下一句',
       'settings.next.hint': '回合结束后给出下一轮的建议',
       'settings.compose': '补写',
@@ -170,7 +169,6 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.debounce': '停顿',
       'settings.timeout': '超时',
       'settings.language': '语言',
-      'settings.language.auto': '跟随系统',
       'settings.learning': '采纳反馈',
       'settings.learningEmpty': '还没有样本（采纳 / 忽略都会计入）',
       // The glue between two pieces of text is language too: an English reader should
@@ -246,10 +244,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.holidayNote': 'holidays billed as weekdays',
       'usage.reset': 'Reset',
       'usage.loading': 'Loading…',
-      'usage.failed': 'Load failed',
       'usage.failedDetail': 'Load failed: {detail}',
       'settings.unitMs': 'ms',
-      'settings.language.autoWith': 'Automatic ({locale})',
+      'settings.language.autoWith': 'Follow system ({locale})',
       'settings.next': 'Next message',
       'settings.next.hint': 'Suggests your next turn once a turn ends',
       'settings.compose': 'Completion',
@@ -260,7 +257,6 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.debounce': 'Pause',
       'settings.timeout': 'Timeout',
       'settings.language': 'Language',
-      'settings.language.auto': 'Follow system',
       'settings.learning': 'Acceptance feedback',
       'settings.learningEmpty': 'no samples yet (accepting or ignoring both count)',
       'glue.label': '{label}: {value}',
@@ -4963,7 +4959,7 @@ const COVERED_DEBOUNCE_MS = 1200
             onChange: (event) => config.set({ language: event.target.value }),
             style: fieldStyle,
           },
-            h('option', { value: 'auto' }, `${t('settings.language.auto')} (${browserLocale() || 'zh'})`),
+            h('option', { value: 'auto' }, t('settings.language.autoWith').replace('{locale}', browserLocale() || 'zh')),
             h('option', { value: 'zh' }, '中文'),
             h('option', { value: 'en' }, 'English'))),
 

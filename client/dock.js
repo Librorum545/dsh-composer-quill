@@ -1107,7 +1107,7 @@
             onChange: (event) => config.set({ language: event.target.value }),
             style: fieldStyle,
           },
-            h('option', { value: 'auto' }, `${t('settings.language.auto')} (${browserLocale() || 'zh'})`),
+            h('option', { value: 'auto' }, t('settings.language.autoWith').replace('{locale}', browserLocale() || 'zh')),
             h('option', { value: 'zh' }, '中文'),
             h('option', { value: 'en' }, 'English'))),
 

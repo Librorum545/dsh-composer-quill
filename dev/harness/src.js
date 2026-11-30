@@ -194,7 +194,7 @@ const labels = {
   'settings.mode.auto': '自动',
   'settings.mode.manual': '仅手动',
   'settings.language': '语言',
-  'settings.language.auto': '跟随系统',
+  'settings.language.autoWith': '跟随系统 ({locale})',
   'settings.debounce': '停顿',
   'settings.timeout': '超时',
   'settings.learning': '采纳反馈',
