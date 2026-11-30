@@ -433,6 +433,26 @@ const COVERED_DEBOUNCE_MS = 1200
      * The composer this dock lives in. A dock whose chip is no longer in the document
      * is not on screen: it must not paint into whatever composer happens to be first.
      */
+    /** How deep the lowest common ancestor of two nodes sits, or -1 when unrelated. */
+    function commonAncestorDepth(left, right) {
+      const chain = new Map()
+      let node = left
+      let depth = 0
+      while (node !== null && node !== undefined) {
+        chain.set(node, depth)
+        node = node.parentElement ?? null
+        depth += 1
+      }
+      node = right
+      depth = 0
+      while (node !== null && node !== undefined) {
+        if (chain.has(node)) return chain.get(node) + depth
+        node = node.parentElement ?? null
+        depth += 1
+      }
+      return -1
+    }
+
     function composerForDock(sessionId) {
       if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null
       const all = Array.from(document.querySelectorAll('[data-composer-input]'))
@@ -463,7 +483,27 @@ const COVERED_DEBOUNCE_MS = 1200
         if (inside.length === 1 && only !== undefined && only.isConnected !== false) return only
         node = node.parentElement ?? null
       }
-      return null
+      // Two panes side by side: every shared ancestor holds both composers, so "the one
+      // ancestor with exactly one" never fires and this dock would stop painting
+      // entirely (issue #16). Fall back to tree distance: the composer whose lowest
+      // common ancestor with this chip is deepest shares the most structure with it.
+      // Ties go to the composer that comes before the chip in document order, which is
+      // how a pane is built (field first, its dock under it).
+      let best = null
+      let bestDepth = -1
+      let bestBefore = false
+      for (const candidate of all) {
+        const depth = commonAncestorDepth(chip, candidate)
+        if (depth < 0) continue
+        // DOCUMENT_POSITION_FOLLOWING: the chip comes after this composer.
+        const before = ((candidate.compareDocumentPosition?.(chip) ?? 0) & 4) !== 0
+        if (depth > bestDepth || (depth === bestDepth && before && !bestBefore)) {
+          best = candidate
+          bestDepth = depth
+          bestBefore = before
+        }
+      }
+      return best
     }
 
     /**

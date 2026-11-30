@@ -644,6 +644,24 @@ async function main() {
       node.focus()
       return document.activeElement === node
     },
+    /**
+     * A second composer inside the same pane as the dock chip: now every ancestor the
+     * chip walks through holds two composers, which is the shape that used to make
+     * composerForDock return null and the whole dock go quiet (issue #16).
+     */
+    secondComposerNear(text) {
+      let node = document.getElementById('second-composer-near')
+      if (node === null) {
+        node = document.createElement('div')
+        node.id = 'second-composer-near'
+        node.setAttribute('data-composer-input', '')
+        node.setAttribute('contenteditable', 'true')
+        const shell = document.getElementById('shell') ?? document.body
+        shell.appendChild(node)
+      }
+      node.textContent = text
+      return document.querySelectorAll('[data-composer-input]').length
+    },
     /** Does a fresh layer land inside the composer that has focus? */
     layerUsesFocused() {
       const make = mod.__test?.createGhostLayer

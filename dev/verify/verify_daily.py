@@ -1794,6 +1794,26 @@ def main() -> int:
             f"120ms={str(s73_early)[:12]!r} 620ms={str(s73_late)[:12]!r}",
         )
 
+        # ---- S74 同一个 pane 里有第二个 composer 时，本 dock 仍然认得出自己那块输入框
+        # 祖先启发式要求「某个祖先子树里恰好一个 composer」；两个 composer 落在同一个
+        # pane 里时每个祖先都含两个，函数返回 None，整个 dock 静默停画（issue #16 第二条）。
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        s74_one = h("composerProbe()")
+        s74_count = h("secondComposerNear('同一个 pane 里的第二个输入框')")
+        s74_two = h("composerProbe()")
+        record(
+            "S74 同一个 pane 里有两个输入框时，dock 仍认得自己那块",
+            s74_one.get("ownIsFirst") is True
+            and int(s74_count) == 2
+            and s74_two.get("ownIsFirst") is True
+            and s74_two.get("ownTag") == "composer"
+            and s74_two.get("stranger") is None,
+            f"单={s74_one} 双={s74_two} 计数={s74_count}",
+        )
+
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
         page.evaluate(
             "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
@@ -1893,7 +1913,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 85
+EXPECTED_SCENARIOS = 86
 
 
 if __name__ == "__main__":
