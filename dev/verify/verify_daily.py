@@ -1831,6 +1831,24 @@ def main() -> int:
             f"并列={s74_tie} 计数={s74_tie_count}",
         )
 
+        # ---- S75 两个 pane 各有自己的 dock 与输入框：谁也不许认领对方的框
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        s75_before = h("paneOwners()")
+        s75_count = h("otherPane('s-pane-b')")
+        s75_after = h("paneOwners()")
+        record(
+            "S75 两个 pane 并排时，每块 dock 只认自己 pane 里的输入框",
+            s75_before.get("made") is True
+            and int(s75_count) == 2
+            and s75_after.get("mine") == "composer"
+            and s75_after.get("theirs") == "pane-b-field"
+            and s75_after.get("missing") is None,
+            f"前={s75_before} 后={s75_after} 计数={s75_count}",
+        )
+
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
         page.evaluate(
             "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
@@ -1930,7 +1948,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 87
+EXPECTED_SCENARIOS = 88
 
 
 if __name__ == "__main__":

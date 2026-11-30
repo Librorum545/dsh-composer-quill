@@ -694,6 +694,42 @@ async function main() {
       document.querySelector('.editor')?.remove()
       return document.querySelectorAll('[data-composer-input]').length
     },
+    /**
+     * A second pane with its own dock chip and its own field: the shape where a
+     * direction-sensitive resolver hands this dock the neighbour's composer.
+     */
+    otherPane(sessionId) {
+      const shell = document.getElementById('shell') ?? document.body
+      let pane = document.getElementById('pane-b')
+      if (pane === null) {
+        pane = document.createElement('div')
+        pane.id = 'pane-b'
+        const dock = document.createElement('div')
+        dock.setAttribute('data-composer-quill', 'dock')
+        const field = document.createElement('div')
+        field.id = 'pane-b-field'
+        field.setAttribute('data-composer-input', '')
+        field.setAttribute('contenteditable', 'true')
+        pane.appendChild(dock)
+        pane.appendChild(field)
+        shell.appendChild(pane)
+      }
+      const dock = pane.querySelector('[data-composer-quill="dock"]')
+      dock.setAttribute('data-session', String(sessionId))
+      return document.querySelectorAll('[data-composer-input]').length
+    },
+    /** Which composer each dock resolves to, by id, so a mix-up is visible. */
+    paneOwners() {
+      const pick = mod.__test?.composerForDock
+      if (typeof pick !== 'function') return { made: false }
+      const name = (node) => (node === null || node === undefined ? null : (node.id || node.getAttribute('aria-label') || 'anon'))
+      return {
+        made: true,
+        mine: name(pick('s-harness')),
+        theirs: name(pick('s-pane-b')),
+        missing: name(pick('s-not-here')),
+      }
+    },
     /** Does a fresh layer land inside the composer that has focus? */
     layerUsesFocused() {
       const make = mod.__test?.createGhostLayer
