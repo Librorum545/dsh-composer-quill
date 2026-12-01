@@ -1,8 +1,33 @@
+### 未发布（重排目标：重合从奖励改成惩罚）
+
+- `rankCandidates()` 里「与上一条助手消息重合」由 `+0.3` 奖励改为
+  `-max(0, overlap - 0.5) × 0.9` 惩罚，并新增「转录里查不到的数字/路径/版本」每处 `-0.5`
+  （最多 3 处）。引回助手刚说的事实仍算正常接话，整句复读才扣分。
+- 同批改动修掉一个真缺陷：`GREETING_RE` 以 `\b` 结尾，而 JS 只把 ASCII 当词字符，
+  所以中文寒暄（`好的，…`、`好，…`）从来没被识别过——拆成 CJK 与 ASCII 两支之后才生效。
+- 66 条真实 next 语料、两臂各一次生成、三次判分取中位：硬伤 75.8% → **59.1%**，
+  均分 1.87 → 2.14，配对变好 30 / 变差 16 / 持平 20（符号检验 p ≈ 0.054）；
+  三次判分各自算，新目标每次都更低。其余见 `docs/REGRESSION.md`「重排目标」一节。
+- 新增会红的检查四条：`a line that reads the assistant back is penalised, not rewarded`、
+  `a number the conversation never mentions costs a candidate its place`、
+  `a Chinese greeting is recognised as one`；三处变异（重合退回奖励、去掉接地惩罚、
+  寒暄正则退回 `\b` 版）各自打红。
+- 新量具：`dev/probes/collect-next.py`（从真实转录造 next 语料）与
+  `dev/probes/regress.mjs --kind=next`（走 `predict()`，只换 provider）。
+
 # 变更记录
 
 版本号规则：`MAJOR.MINOR.PATCH` 语义化。**每次改动行为都要同时改两处**：`package.json` 的 `version` 与 `client.js` 的 `BUILD` 常量——后者会随每条诊断日志上报，是排障时判断「装的是哪版」的唯一可靠依据。标题级次固定：`##` 只给次要版本系列（`0.32.x`），`###` 给版本条目（`0.32.0`，未发版的那条同样用这一级），版本里的正文小节从 `####` 起，不得高于版本号。
 
 ## 0.33.x
+
+### 未发布（窗口起点对齐 stride）
+
+- **窗口起点对齐到事件序号 4 的整数倍**（`TRANSCRIPT_STRIDE`）。定长后缀窗口每加一条消息就把起点往前挪一行，提示词从那个位置往后整段作废——前缀缓存命中率的上限因此被压到「只剩 system」。现在起点落在 4k 上之后会停两三个回合，期间新消息只往末尾追加，那段前缀逐字不变。
+  - 真实会话 `session-e109cb4e`（1,393 对相邻回合）实测字符级公共前缀：3,200 字预算 49.6% → **53.9%**；38,000 字（≈1%）**9.7% → 33.4%**（纯追加回合 2% → 28%）；12,000 字为 42.2%。
+  - 代价：每次对齐丢掉最老的 1–3 行窗口内容，`trimmed.length > 6` 保证短窗口不被削。
+  - 试过但被否掉的两条：**钉住会话前 8 条消息**——等于把一小时前的老话题重新塞回提示词，`test/smoke-test.mjs` 里「老话题不能被 backfill 拉回窗口」那条立刻变红；**遇到边界时向前扩到边界**——窗口一满就没有预算可扩，实测只把 12.6% 抬到 44.6%，不如对齐。
+  - 新增检查 `the window starts on a stride boundary so a turn only appends`；变异（删掉对齐那一行）会红：`window must start on a stride boundary, got 17 at cut 40`。
 
 ### 0.33.18
 

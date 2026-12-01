@@ -1,6 +1,12 @@
 /**
  * Verify on the real model that the real builder now produces a cacheable prompt:
  * five calls, draft growing the way typing produces it, using index.js's own builder.
+ *
+ * ⚠ 这里的 `system` 是下面手写的 4 行 stub，**不是 `COMPOSE_RULES`**（3,010 字）。
+ * 所以它测的是「这份 stub + 这段合成上下文」的缓存行为，**不能当成产品命中率**，
+ * 也不能用来比较提示词的改法。2026-12-01 复跑：5 次全 69%（命中固定 512），
+ * 真 builder + 真规则下同一段 prompt 重复发送是 93–95%，相邻两轮是 64–73%。
+ * 详见 docs/REGRESSION.md 第八节。
  */
 import fs from 'node:fs'
 import { homedir } from 'node:os'
@@ -25,7 +31,8 @@ if (key === null) {
   process.exit(1)
 }
 
-// the same content the plugin sends, including the real rules
+// ⚠ 这里以前写的是「the same content the plugin sends, including the real rules」——不成立。
+// 这 4 行是摘要，真实规则在 index.js 的 COMPOSE_RULES（3,010 字）。要量产品就 import 它。
 const system = [
   "You help finish the user's own draft message in the composer.",
   'Case A — the existing text only needs finishing: output ONLY the text to append.',

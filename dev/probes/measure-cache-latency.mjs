@@ -3,6 +3,11 @@
  * token, measured the way typing produces calls (one draft per keystroke burst).
  *
  *   node dev/probes/measure-cache-latency.mjs
+ *
+ * ⚠ 下面的 `system` 是手抄的一版规则，**不是 `COMPOSE_RULES`**（3,010 字），上下文也是合成的。
+ * 它的数字**不代表产品命中率**，也不要拿它比较提示词改法：2026-12-01 复跑，草稿在前与在后
+ * 都是 76%，首字中位 1025 → 1211 ms，「挪到后面有改善」这个结论复现不出来。
+ * 真要量产品，用真 builder + 真规则；见 docs/REGRESSION.md 第八节。
  */
 import fs from 'node:fs'
 import { homedir } from 'node:os'
@@ -28,7 +33,8 @@ if (key === null) {
   process.exit(1)
 }
 
-// A realistic system prompt: the rules block is ~1.5k characters in the plugin.
+// ⚠ 「A realistic system prompt」只对形状成立：这是手抄的摘要，比真实规则短一半以上。
+// 真实规则在 index.js 的 COMPOSE_RULES，要量产品就 import 它，别用这份。
 const system = [
   "You help finish the user's own draft message in the composer.",
   'The draft is what the user has typed so far, and the caret sits at its end. The draft may stop mid-sentence.',

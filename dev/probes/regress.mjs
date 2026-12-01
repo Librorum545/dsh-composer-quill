@@ -27,6 +27,10 @@ const arg = (name, fallback) => {
   const hit = process.argv.find((value) => value.startsWith(`--${name}=`))
   return hit ? hit.slice(name.length + 3) : fallback
 }
+// What the product is asked for: a completion (`compose`, one tail) or the next
+// message (`next`, several candidates that go through rankCandidates()). The
+// ranking objective can only be measured on the second one.
+const KIND = arg('kind', 'compose')
 const RUNS = Number(arg('runs', '1'))
 const CASE_LIMIT = Number(arg('cases', '0'))
 const ONLY = arg('only', 'all')
@@ -109,6 +113,7 @@ async function runOnce(item, serial) {
     snapshotEvents: () => events,
   }
   let asked = null
+  let nextCandidates = null
   const ctx = {
     get: () => undefined,
     agents: { get: () => ({ session }) },
@@ -136,6 +141,18 @@ async function runOnce(item, serial) {
     },
   }
 
+  if (KIND === 'next') {
+    // The ranking objective lives on this path only: `produceCompose` never calls
+    // `rankCandidates()`, so a compose corpus cannot measure it.
+    const answer = await __test.predict(
+      ctx,
+      { sessionId, draft: '', mode: 'next', locale: 'zh-CN', forced: '', route: { provider: 'deepseek', model: MODEL } },
+      new AbortController().signal,
+    )
+    nextCandidates = Array.isArray(answer?.candidates) ? answer.candidates : []
+    return { text: nextCandidates[0] ?? null, painted: null, asked, maxTokens: asked?.maxTokens ?? null }
+  }
+
   // `delta` is the streaming preview; only `final` means the product accepted the
   // text and would paint it. Reading deltas as the answer reported suggestions the
   // parser had already thrown away.
@@ -145,12 +162,17 @@ async function runOnce(item, serial) {
     sessionId,
     session,
     events,
-    draft: item.draft,
+    draft: KIND === 'next' ? '' : item.draft,
     // Unique key per run, or a cache hit would replay the previous answer.
     key: `${sessionId}-${serial}-${Math.random().toString(36).slice(2, 8)}`,
     send: (event, payload) => {
       if (event === 'delta') painted = (painted ?? '') + String(payload?.text ?? '')
-      if (event === 'final') final = String(payload?.text ?? '')
+      if (event === 'final') {
+        // A next-message answer is a list of candidates, not one tail: the product
+        // ranks them and shows the first. Measure the one the user would see.
+        const candidates = Array.isArray(payload?.candidates) ? payload.candidates : null
+        final = candidates === null ? String(payload?.text ?? '') : String(candidates[0] ?? '')
+      }
       if (event === 'error') final = null
     },
     locale: 'zh-CN',
@@ -214,6 +236,7 @@ for (const item of cases) {
     rows.push({
       id: item.id,
       path: item.path,
+      kind: KIND,
       draft: item.draft,
       expected: item.expectedTail,
       text: result.text,

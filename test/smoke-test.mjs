@@ -925,25 +925,52 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(profile.usesGreeting, false)
 })
 
-check('a line that sounds like the assistant cannot outrank the user\'s usual length', () => {
-  const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT } = host.__test
-  // The weights are not tuned (59 real conversations showed no gradeable
-  // difference between 0 and 0.8), so what is pinned is the one rule that made
-  // 0.3 win over 0.8: the overlap term's whole range must stay under the length
-  // term's, or "echoes the assistant" overrules "writes like this person".
-  assert.equal(RANK_OVERLAP_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_OVERLAP_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
+check('a line that reads the assistant back is penalised, not rewarded', () => {
+  const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_PARROT_WEIGHT, RANK_UNSEEN_SPECIFIC_WEIGHT } = host.__test
+  // Until issue #18 the overlap with the assistant's line was a *reward* worth
+  // 0.3, and 0.8 before that. Both numbers were guesses; the measured failure the
+  // judge keeps flagging is the opposite — a candidate that says back what the
+  // assistant just said. The weights stay small enough that length and grounding
+  // still decide, which is what this check pins.
+  assert.equal(RANK_PARROT_WEIGHT < RANK_LENGTH_WEIGHT * 2, true, `${RANK_PARROT_WEIGHT} < ${RANK_LENGTH_WEIGHT * 2}`)
+  assert.equal(RANK_UNSEEN_SPECIFIC_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_UNSEEN_SPECIFIC_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
   const profile = { count: 6, avgChars: 14, language: 'zh', usesGreeting: false }
   const lastAssistant = '把部署日志里所有 HTTP 409 的行挑出来'
-  // Same length as the profile, shares no token with the assistant line.
+  // 0.78 of this candidate's tokens come from the assistant's own line: above the
+  // sentence the penalty is meant for, below the 0.85 at which the filter drops it
+  // outright. At the old +0.3 reward this fixture flipped the other way, which is
+  // what makes it a guard rather than a note.
+  const parrot = '部署日志的行我们挑'
   const onLength = '那我们明天再讨论一下这个方案'
-  // Shorter than the profile, and most of its words come from the assistant's own
-  // line — but not as a contiguous run, so the "repeats the assistant" filter keeps
-  // it and the weight decides. (An echo of 0.875 or more would be dropped outright,
-  // which is why this string shares four of five tokens rather than all of them.)
-  const echoish = '日志的几行'
-  const ranked = rankCandidates([echoish, onLength], { profile, lastAssistant, lastUser: '' })
+  const ranked = rankCandidates([parrot, onLength], { profile, lastAssistant, lastUser: '' })
   assert.equal(ranked[0], onLength, JSON.stringify(ranked))
-  // At the old 0.8 this fixture flips (0.8 - 0.34 beats 0), so the check is a real guard.
+})
+
+check('a Chinese greeting is recognised as one', () => {
+  const { GREETING_RE } = host.__test
+  // `\b` after 好的 never fires (JS counts only ASCII as word characters), so the
+  // CJK half of this pattern matched nothing for months. Two halves, two rules.
+  for (const text of ['好的，我来看看', '好，我这就去', '嗯，收到', '收到！', 'ok let me check', 'Sure, I will']) {
+    assert.equal(GREETING_RE.test(text), true, text)
+  }
+  for (const text of ['好消息是我们复现了', '好像不是这个原因', '还有别的吗']) {
+    assert.equal(GREETING_RE.test(text), false, text)
+  }
+})
+
+check('a number the conversation never mentions costs a candidate its place', () => {
+  const { rankCandidates, specificsOf, unseenSpecificCount } = host.__test
+  assert.deepEqual(specificsOf('第 42 行的 v0.33.17 提到 index.js'), ['42', '0.33.17', 'index.js'])
+  // Nothing in the sources mentions 409 or smoke-test.mjs.
+  assert.equal(unseenSpecificCount('再看 409 和 smoke-test.mjs', '日志里全是 500 · index.js'), 2)
+  const profile = { count: 6, avgChars: 18, language: 'zh', usesGreeting: false }
+  const context = '转录：报错指向第 42 行，日志里全是 500'
+  // Two specifics the transcript cannot back up: 731 and 190/71. Same length as the
+  // honest candidate, so only the penalty can separate them.
+  const invented = '731 和 190/71 这两处报错'
+  const honest = '我来看看这两处到底是什么情况'
+  const ranked = rankCandidates([invented, honest], { profile, lastAssistant: '', lastUser: '', context })
+  assert.equal(ranked[0], honest, JSON.stringify(ranked))
 })
 
 check('candidates are ranked by fit, not by model order', () => {
@@ -5789,6 +5816,47 @@ check('the transcript budget is a limit the trim actually enforces', () => {
   assert.equal(Array.from(shortened).length <= host.__test.CONTEXT_BUDGET.main.chars, true, `chars ${Array.from(shortened).length}`)
   // shorten() marks the cut in the middle of the row, head and tail both kept.
   assert.equal(JSON.parse(shortened).at(-1).text.includes('[… omitted …]'), true, 'the newest row is the shortened one')
+})
+
+check('the window starts on a stride boundary so a turn only appends', () => {
+  const { transcriptOf, TRANSCRIPT_STRIDE } = host.__test
+  // The provider caches a prefix, not a prompt: if the window start moves one row per
+  // turn, everything after it is re-read at full price. Measured on a 1,393-turn real
+  // session at a 38k-character budget: stable prefix 9.7% without the stride, 33.4%
+  // with it. The snap costs at most STRIDE - 1 of the oldest rows.
+  const events = []
+  for (let index = 0; index < 220; index += 1) {
+    events.push({ type: 'user/message', data: { content: [{ type: 'text', text: `第 ${index} 条：这一段要够长，才能让窗口真的被截断。` }] } })
+    events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: `第 ${index} 条回答：收到，接着往下做。` }] } })
+  }
+  const budget = { rows: 200, chars: 1200 }
+  const firstIndex = (rows) => {
+    const text = rows[0].text
+    for (let index = 0; index < events.length; index += 1) {
+      const event = events[index]
+      const body = event.type === 'user/message'
+        ? event.data.content[0].text
+        : event.data.content[0].text
+      if (body === text) return index
+    }
+    return -1
+  }
+  let checked = 0
+  for (let cut = 40; cut <= events.length; cut += 2) {
+    const rows = JSON.parse(transcriptOf(events.slice(0, cut), budget))
+    if (rows.length === 0) continue
+    const start = firstIndex(rows)
+    assert.equal(start >= 0, true, 'the first kept row must be findable')
+    assert.equal(start % TRANSCRIPT_STRIDE, 0, `window must start on a stride boundary, got ${start} at cut ${cut}`)
+    checked += 1
+  }
+  assert.equal(checked > 50, true, `checked ${checked} cuts`)
+
+  // Consecutive turns inside one stride must be a pure append.
+  const a = transcriptOf(events.slice(0, 120), budget)
+  const b = transcriptOf(events.slice(0, 122), budget)
+  const shared = (() => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i += 1; return i })()
+  assert.equal(shared >= a.length - 2, true, `a turn inside the stride must only append: shared ${shared} of ${a.length}`)
 })
 
 check('the meta samples are the ones the model actually produced', () => {

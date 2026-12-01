@@ -623,6 +623,29 @@ function row(role, text) {
 }
 
 /** Compress committed Session events into a bounded user/assistant transcript. */
+/**
+ * The rolling window starts on a multiple of this many events. One turn appends one
+ * or two events, so the window start stays put for a couple of turns and the prompt
+ * only grows at its end — the shape a prefix cache can reuse. Sliding it one row per
+ * turn rewrote everything after the head (measured: 62.8% -> 7.7% stable prefix).
+ */
+const TRANSCRIPT_STRIDE = 4
+
+/** One event as a transcript row, or null when it is not a message. */
+function rowAt(list, index) {
+  const event = list[index]
+  if (event === null || typeof event !== 'object') return null
+  if (event.type === 'user/message') {
+    const text = textOfBlocks(event.data?.content ?? event.data?.message?.content)
+    return text === '' ? null : row('user', text)
+  }
+  if (event.type === 'assistant/message') {
+    const text = textOfBlocks(event.data?.message?.content ?? event.data?.content)
+    return text === '' ? null : row('assistant', text)
+  }
+  return null
+}
+
 function transcriptOf(events, options = {}) {
   const maxRows = options.rows ?? MAX_ROWS
   const maxChars = options.chars ?? MAX_TRANSCRIPT_CHARS
@@ -680,6 +703,12 @@ function transcriptOf(events, options = {}) {
   const backfillSlots = focus.trim() === '' ? 0 : Math.max(0, Math.min(1, Number(options.backfill ?? 1)))
   const newestLimit = Math.max(2, maxRows - backfillSlots)
   const trimmed = picked.slice(0, newestLimit).reverse()
+  // Snap the window start onto a stride boundary by dropping the oldest rows. That
+  // costs at most TRANSCRIPT_STRIDE - 1 rows (the least relevant ones) and buys a
+  // prompt that only grows at its end for the next few turns — the one shape a prefix
+  // cache reuses. Extending backwards instead was free of loss but never triggered once
+  // the window was full, so the start still slid every turn.
+  while (trimmed.length > 6 && trimmed[0].index % TRANSCRIPT_STRIDE !== 0) trimmed.shift()
   if (backfillSlots > 0 && trimmed.length < maxRows) {
     const chosen = new Set(trimmed.map((entry) => entry.value.text))
     const total = list.length
@@ -721,6 +750,7 @@ function transcriptOf(events, options = {}) {
     // newest message, which is the failure this window exists to prevent.
     trimmed.sort((left, right) => left.index - right.index)
   }
+
   return JSON.stringify(trimmed.map((entry) => entry.value))
 }
 
@@ -876,7 +906,9 @@ function groundedness(candidate, contextText) {
  */
 const MIN_GROUNDEDNESS = 0.08
 
-const GREETING_RE = /^(好的|好[，,！!]|嗯|哦|收到|没问题|ok|okay|sure|got it|thanks|thank you)\b/i
+// `\b` never fires after a Chinese character (it is not a word character to JS),
+// so the CJK half of this pattern silently matched nothing until it was split out.
+const GREETING_RE = /^(?:好的|嗯|哦|收到|没问题)(?=[，,。！!？?、\s]|$)|^好[，,！!]|^(?:ok|okay|sure|got it|thanks|thank you)\b/i
 
 /**
  * Ranking weights. They are not tuned: 59 real conversations ranked under 0 / 0.3 /
@@ -890,14 +922,45 @@ const GREETING_RE = /^(好的|好[，,！!]|嗯|哦|收到|没问题|ok|okay|sur
  * pins that inequality instead of the values.
  */
 const RANK_LENGTH_WEIGHT = 0.6
-const RANK_OVERLAP_WEIGHT = 0.3
+// Sharing words with the assistant is a debt, not a credit (issue #18): the user
+// is writing to the other person, and a candidate that reads back the assistant's
+// own line is the one a reader would notice. It used to be a reward of 0.3.
+const RANK_PARROT_WEIGHT = 0.9
+// Every number, path or version the conversation cannot back up is a small lie.
+// Counting them is free, and the judge flags this shape more often than parroting.
+const RANK_UNSEEN_SPECIFIC_WEIGHT = 0.5
+const RANK_UNSEEN_SPECIFIC_MAX = 3
 
 /**
- * Order the model's candidates by how well they fit this user:
- * near their usual length, tied to what the assistant just said, and without
- * greetings they never use. The model's own order breaks ties.
+ * Order the model's candidates by how well they fit this user: near their usual
+ * length, without greetings they never use, without reading the assistant's own
+ * line back at it, and without numbers, paths or versions the conversation cannot
+ * back up. The model's own order only breaks ties.
  */
-function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', locale = '', forced = '' } = {}) {
+// Numbers with separators, bare numbers, and paths or dotted identifiers. A
+// suggestion is allowed to invent prose; it is not allowed to invent a version, a
+// line number or a file name that nothing in the conversation mentions.
+const SPECIFIC_PATTERN = /\d+(?:[.,:/-]\d+)+|\d+|[A-Za-z_][\w-]*(?:[/.][\w-]+)+/g
+
+function specificsOf(text) {
+  const found = String(text).match(SPECIFIC_PATTERN) ?? []
+  // v0.33.17 and 0.33.17 are the same version; a leading v is a prefix, not a
+  // different fact, and treating them apart would penalise a correct candidate.
+  return found.map((token) => token.replace(/^v(?=\d)/i, ''))
+}
+
+function unseenSpecificCount(text, sources) {
+  const haystack = String(sources ?? '')
+  let unseen = 0
+  for (const token of specificsOf(text)) {
+    if (Array.from(token).length < 2) continue
+    if (haystack.includes(token)) continue
+    unseen += 1
+  }
+  return unseen
+}
+
+function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', context = '', locale = '', forced = '' } = {}) {
   const language = resolveLanguage({ locale, forced })
   const kept = []
   const seen = new Set()
@@ -927,7 +990,17 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     const length = Array.from(text).length
     let score = 0
     if (average > 0) score -= (Math.abs(length - average) / Math.max(8, average)) * RANK_LENGTH_WEIGHT
-    if (lastAssistant !== '') score += overlapScore(text, lastAssistant) * RANK_OVERLAP_WEIGHT
+    // Read the assistant's line back and the reader notices. Penalise it instead of
+    // rewarding it; the transcript stays the only thing that can raise a score.
+    // Quoting one fact back at the assistant is normal ("第 42 行我来看看");
+    // repeating its phrasing is not. Only the part of the overlap above one half
+    // counts, so an answer anchored on the assistant's own detail keeps its place.
+    if (lastAssistant !== '') {
+      const parrot = Math.max(0, overlapScore(text, lastAssistant) - 0.5)
+      score -= parrot * RANK_PARROT_WEIGHT
+    }
+    const unseen = unseenSpecificCount(text, `${context}\n${lastAssistant}\n${lastUser}`)
+    if (unseen > 0) score -= Math.min(RANK_UNSEEN_SPECIFIC_MAX, unseen) * RANK_UNSEEN_SPECIFIC_WEIGHT
     if (profile.usesGreeting === false && GREETING_RE.test(text)) score -= 1.2
     // Keep the model's preference as a small tiebreaker.
     score += (kept.length - index) * 0.01
@@ -3219,7 +3292,7 @@ async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDr
     const { text, route } = await ask(ctx, session, events, NEXT_RULES, prompt, signal, undefined, 'next', override, lead)
     const lastUser = [...events].reverse().find((event) => event?.type === 'user/message')
     const lastUserText = textOfBlocks(lastUser?.data?.content ?? lastUser?.data?.message?.content)
-    let candidates = rankCandidates(parseCandidates(text), { profile, lastAssistant: assistant, lastUser: lastUserText, locale, forced })
+    let candidates = rankCandidates(parseCandidates(text), { profile, lastAssistant: assistant, lastUser: lastUserText, context, locale, forced })
     // Grounding check: only for the next-message prediction, where an off-topic
     // guess has no anchor at all. A completion always has the draft to anchor on.
     if (kind === 'next' && candidates.length > 0 && context !== '[]') {
@@ -3252,7 +3325,7 @@ async function computePrediction(ctx, { session, events, hasTurns, kind, cleanDr
           override,
           lead,
         )
-        const more = rankCandidates(parseCandidates(again.text), { profile, lastAssistant: assistant, lastUser: lastUserText, locale, forced })
+        const more = rankCandidates(parseCandidates(again.text), { profile, lastAssistant: assistant, lastUser: lastUserText, context, locale, forced })
         const merged = [...candidates]
         for (const text of more) {
           if (merged.length >= 3) break
@@ -3880,7 +3953,7 @@ function cacheEntries() {
 export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_PARROT_WEIGHT, RANK_UNSEEN_SPECIFIC_WEIGHT, RANK_UNSEEN_SPECIFIC_MAX, specificsOf, unseenSpecificCount, styleProfile, rankCandidates, looksLikeMeta, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 
