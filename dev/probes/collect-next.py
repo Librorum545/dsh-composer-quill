@@ -24,12 +24,18 @@ MIN_EVENTS = 8
 
 
 def main():
+    global MIN_CHARS, MAX_CHARS
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', default='dev/probes/corpus/next.jsonl')
     parser.add_argument('--cases', type=int, default=60)
     parser.add_argument('--per-session', type=int, default=2)
+    parser.add_argument('--min-chars', type=int, default=MIN_CHARS)
+    parser.add_argument('--max-chars', type=int, default=MAX_CHARS)
+    parser.add_argument('--apply', action='store_true', help='use the flags above')
     args = parser.parse_args()
 
+    if args.apply:
+        MIN_CHARS, MAX_CHARS = args.min_chars, args.max_chars
     files = collect.session_files()
     cases = []
     for session_id, blob in sorted(files.items()):

@@ -925,25 +925,13 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(profile.usesGreeting, false)
 })
 
-check('a line that reads the assistant back is penalised, not rewarded', () => {
-  const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_PARROT_WEIGHT, RANK_UNSEEN_SPECIFIC_WEIGHT } = host.__test
-  // Until issue #18 the overlap with the assistant's line was a *reward* worth
-  // 0.3, and 0.8 before that. Both numbers were guesses; the measured failure the
-  // judge keeps flagging is the opposite — a candidate that says back what the
-  // assistant just said. The weights stay small enough that length and grounding
-  // still decide, which is what this check pins.
-  assert.equal(RANK_PARROT_WEIGHT < RANK_LENGTH_WEIGHT * 2, true, `${RANK_PARROT_WEIGHT} < ${RANK_LENGTH_WEIGHT * 2}`)
-  assert.equal(RANK_UNSEEN_SPECIFIC_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_UNSEEN_SPECIFIC_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
-  const profile = { count: 6, avgChars: 14, language: 'zh', usesGreeting: false }
-  const lastAssistant = '把部署日志里所有 HTTP 409 的行挑出来'
-  // 0.78 of this candidate's tokens come from the assistant's own line: above the
-  // sentence the penalty is meant for, below the 0.85 at which the filter drops it
-  // outright. At the old +0.3 reward this fixture flipped the other way, which is
-  // what makes it a guard rather than a note.
-  const parrot = '部署日志的行我们挑'
-  const onLength = '那我们明天再讨论一下这个方案'
-  const ranked = rankCandidates([parrot, onLength], { profile, lastAssistant, lastUser: '' })
-  assert.equal(ranked[0], onLength, JSON.stringify(ranked))
+check('a line that sounds like the assistant cannot outrank the user\'s usual length', () => {
+  const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT } = host.__test
+  // The weights are not tuned (59 real conversations showed no gradeable
+  // difference between 0 and 0.8), so what is pinned is the one rule that made
+  // 0.3 win over 0.8: the overlap term's whole range must stay under the length
+  // term's, or "echoes the assistant" overrules "writes like this person".
+  assert.equal(RANK_OVERLAP_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_OVERLAP_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
 })
 
 check('a Chinese greeting is recognised as one', () => {
@@ -956,21 +944,6 @@ check('a Chinese greeting is recognised as one', () => {
   for (const text of ['好消息是我们复现了', '好像不是这个原因', '还有别的吗']) {
     assert.equal(GREETING_RE.test(text), false, text)
   }
-})
-
-check('a number the conversation never mentions costs a candidate its place', () => {
-  const { rankCandidates, specificsOf, unseenSpecificCount } = host.__test
-  assert.deepEqual(specificsOf('第 42 行的 v0.33.17 提到 index.js'), ['42', '0.33.17', 'index.js'])
-  // Nothing in the sources mentions 409 or smoke-test.mjs.
-  assert.equal(unseenSpecificCount('再看 409 和 smoke-test.mjs', '日志里全是 500 · index.js'), 2)
-  const profile = { count: 6, avgChars: 18, language: 'zh', usesGreeting: false }
-  const context = '转录：报错指向第 42 行，日志里全是 500'
-  // Two specifics the transcript cannot back up: 731 and 190/71. Same length as the
-  // honest candidate, so only the penalty can separate them.
-  const invented = '731 和 190/71 这两处报错'
-  const honest = '我来看看这两处到底是什么情况'
-  const ranked = rankCandidates([invented, honest], { profile, lastAssistant: '', lastUser: '', context })
-  assert.equal(ranked[0], honest, JSON.stringify(ranked))
 })
 
 check('candidates are ranked by fit, not by model order', () => {

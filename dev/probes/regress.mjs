@@ -40,6 +40,22 @@ const DRY = process.argv.includes('--dry')
 const REPLAY = arg('replay', null)
 const CORPUS = arg('corpus', 'dev/probes/corpus/production.jsonl')
 
+// Corpus records store events as `{ type, text }`. The product reads
+// `event.data.message.content`, so anything handed straight from the corpus shows up
+// empty to `transcriptOf()` and `lastAssistantText()` — which silently disables the
+// ranking terms that look at the transcript. Normalise on load.
+const asProductEvent = (entry) => {
+  if (entry === null || typeof entry !== 'object' || entry.data !== undefined) return entry
+  const text = typeof entry.text === 'string' ? entry.text : ''
+  if (text === '') return entry
+  const content = [{ type: 'text', text }]
+  return entry.type === 'user/message'
+    ? { type: entry.type, data: { content } }
+    : { type: entry.type, data: { message: { content } } }
+}
+const withEvents = (entry) => (Array.isArray(entry?.events) ? { ...entry, events: entry.events.map(asProductEvent) } : entry)
+
+
 const { __test } = await import('../../index.js')
 if (typeof __test?.produceCompose !== 'function') {
   console.log('这个版本没有导出 produceCompose，探针无从复用产品路径')
@@ -56,6 +72,7 @@ const cases = fs
   .split('\n')
   .filter((line) => line.trim() !== '')
   .map((line) => JSON.parse(line))
+  .map(withEvents)
   .filter((item) => (ONLY === 'all' ? true : ONLY === 'adopted' ? item.path !== 'truncated' : item.path === 'truncated'))
   .slice(0, CASE_LIMIT > 0 ? CASE_LIMIT : undefined)
 if (cases.length === 0) {
@@ -102,7 +119,14 @@ async function complete({ system, messages, maxTokens }) {
 }
 
 // ---- one product-path run -------------------------------------------------------
-const asEvent = (item) => ({ type: item.type, data: { content: [{ type: 'text', text: item.text }] } })
+// Corpus events may already be in product shape (`data.message.content`) after the
+// normalisation above; read whichever shape is present.
+const eventText = (item) => {
+  if (typeof item?.text === 'string') return item.text
+  const blocks = item?.data?.message?.content ?? item?.data?.content ?? []
+  return blocks.map((block) => String(block?.text ?? '')).join('')
+}
+const asEvent = (item) => ({ type: item.type, data: { content: [{ type: 'text', text: eventText(item) }] } })
 
 async function runOnce(item, serial) {
   const events = item.events.map(asEvent)

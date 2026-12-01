@@ -1,25 +1,16 @@
-### 未发布（重排目标：重合从奖励改成惩罚）
+### 未发布（重排目标：量完回滚，并修好探针）
 
-- `rankCandidates()` 里「与上一条助手消息重合」由 `+0.3` 奖励改为
-  `-max(0, overlap - 0.5) × 0.9` 惩罚，并新增「转录里查不到的数字/路径/版本」每处 `-0.5`
-  （最多 3 处）。引回助手刚说的事实仍算正常接话，整句复读才扣分。
-- 同批改动修掉一个真缺陷：`GREETING_RE` 以 `\b` 结尾，而 JS 只把 ASCII 当词字符，
-  所以中文寒暄（`好的，…`、`好，…`）从来没被识别过——拆成 CJK 与 ASCII 两支之后才生效。
-- 66 条真实 next 语料、两臂各一次生成、三次判分取中位：硬伤 75.8% → **59.1%**，
-  均分 1.87 → 2.14，配对变好 30 / 变差 16 / 持平 20（符号检验 p ≈ 0.054）；
-  三次判分各自算，新目标每次都更低。其余见 `docs/REGRESSION.md`「重排目标」一节。
-- 新增会红的检查四条：`a line that reads the assistant back is penalised, not rewarded`、
-  `a number the conversation never mentions costs a candidate its place`、
-  `a Chinese greeting is recognised as one`；三处变异（重合退回奖励、去掉接地惩罚、
-  寒暄正则退回 `\b` 版）各自打红。
-- 新量具：`dev/probes/collect-next.py`（从真实转录造 next 语料）与
-  `dev/probes/regress.mjs --kind=next`（走 `predict()`，只换 provider）。
-
-# 变更记录
-
-版本号规则：`MAJOR.MINOR.PATCH` 语义化。**每次改动行为都要同时改两处**：`package.json` 的 `version` 与 `client.js` 的 `BUILD` 常量——后者会随每条诊断日志上报，是排障时判断「装的是哪版」的唯一可靠依据。标题级次固定：`##` 只给次要版本系列（`0.32.x`），`###` 给版本条目（`0.32.0`，未发版的那条同样用这一级），版本里的正文小节从 `####` 起，不得高于版本号。
-
-## 0.33.x
+- `rankCandidates()` 里「与上一条助手消息重合」的惩罚版**已回滚**，回到 `+0.3` 奖励。
+  修正探针后重跑 117 例：奖励臂硬伤 65.8%、惩罚臂 67.8%（配对 29 好 / 27 差，
+  p = 0.894），效果不成立。权重扫描同样无结论（0.5 / 0.7 / 0.9 只影响 8.5% 的用例，
+  在那些用例上互有胜负）。
+- **探针的转录一直是空的**：语料事件是 `{type, text}`，产品读 `data.message.content`，
+  于是 `transcriptOf()` 返回 0 字符、`lastAssistantText()` 返回空串，此前所有基于这两份
+  语料的数字（含 0.3% 预算档与第一轮重排对比）作废。`regress.mjs` 现在载入时归一化，
+  替身 provider 也认识两种形状。
+- 保留的两项与本条无关：`GREETING_RE` 的 CJK 分支（`\b` 对中文永不成立，是被修掉的死规则）
+  与 `TRANSCRIPT_STRIDE = 4` 的窗口对齐（真实会话 1,393 对相邻回合，3,200 字预算下稳定
+  前缀 49.6% → 53.9%，38,000 字下 9.7% → 33.4%）。两者各有独立证据与检查。
 
 ### 未发布（窗口起点对齐 stride）
 
