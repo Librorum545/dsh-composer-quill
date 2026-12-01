@@ -14,7 +14,7 @@ process.env.DSH_COMPOSER_QUILL_NO_CACHE = '1'
 process.env.DSH_COMPOSER_QUILL_STATE_DIR = mkdtempSync(join(tmpdir(), 'quill-state-'))
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { homedir, tmpdir as tmpdirOf } from 'node:os'
 import { tmpdir } from 'node:os'
@@ -5950,6 +5950,27 @@ group('client: the id rides along, and an ignored suggestion is visible in the l
     ghost.noteSuggestionId('def-2')
     ghost.clear()
     assert.equal(ghost.suggestionId(), '', 'a cleared suggestion has no id left to credit')
+  })
+
+  check('the log rotates at 8 MB and keeps exactly one backup', () => {
+    // The cap is a promise about how long the capture rows survive: at ~750 KB a day,
+    // 8 MB plus its single backup is about three weeks, 2 MB was about five days.
+    assert.equal(host.__test.LOG_MAX_BYTES, 8 * 1024 * 1024)
+    const dir = mkdtempSync(join(tmpdir(), 'cq-rotate-'))
+    try {
+      const file = join(dir, 'composer-quill.log')
+      writeFileSync(file, '{"at":"2026-12-01T00:00:00.000Z","event":"request"}\n')
+      host.__test.rotateLog(file)
+      assert.equal(existsSync(`${file}.1`), false, 'a small file is not rotated')
+      // Sparse on purpose: 8 MB of zeroes would be a slow test for no extra signal.
+      truncateSync(file, host.__test.LOG_MAX_BYTES + 1)
+      host.__test.rotateLog(file)
+      assert.equal(existsSync(`${file}.1`), true, 'past the cap it rotates')
+      assert.equal(statSync(`${file}.1`).size, host.__test.LOG_MAX_BYTES + 1)
+      assert.equal(existsSync(file), false, 'the writer starts a fresh file')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   check('a suggestion the user types out themselves counts as followed, once', () => {

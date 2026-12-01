@@ -263,7 +263,11 @@ const SHORT_RULES = [
 ].join('\n')
 
 /** Append one JSONL diagnostic line next to the profile. Best-effort only. */
-const LOG_MAX_BYTES = 2 * 1024 * 1024
+// 8 MB, not 2: with capture on, one user's day of traffic is roughly 700-800 KB, so a
+// 2 MB file plus its single backup kept only about five days. The capture rows are the
+// only way to see whether a suggestion was taken, and they are useless if the rotation
+// eats them before there is a week to look at.
+const LOG_MAX_BYTES = 8 * 1024 * 1024
 // A debounced write can overlap an explicit one (the reset button). With a pid-only temp
 // name both wrote the same file and the second rename could land half-written JSON.
 let stateFileSeq = 0

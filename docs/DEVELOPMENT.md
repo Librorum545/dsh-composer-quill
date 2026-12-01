@@ -224,7 +224,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 
 ### 4.1 日志
 
-`<profile>/composer-quill.log`（超过 2 MB 轮转为 `.log.1`）。宿主事件：
+`<profile>/composer-quill.log`（超过 8 MB 轮转为 `.log.1`，只留一份备份）。宿主事件：
 
 | 事件 | 含义 |
 | --- | --- |
