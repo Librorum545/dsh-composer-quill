@@ -470,7 +470,20 @@ function draftFingerprint(draft) {
   return `${value.length.toString(36)}.${hash.toString(36)}`
 }
 
-function captureSuggestion(enabled, { path, mode, draft, text, sessionId, verbs = null, progress = null }) {
+let suggestionSeq = 0
+
+/**
+ * The id a capture row and the browser both carry (#18 follow-up): `(sessionId,
+ * draftHash)` is not enough to pair them — a retrigger, a forced ask or a cycled
+ * candidate all write the same pair, and the accept line reports the draft as it
+ * is at the moment Tab is pressed, not the one the request was made for.
+ */
+function nextSuggestionId(draft) {
+  suggestionSeq += 1
+  return `${draftFingerprint(draft)}-${suggestionSeq.toString(36)}`
+}
+
+function captureSuggestion(enabled, { path, mode, draft, text, sessionId, verbs = null, progress = null, id = null }) {
   if (enabled !== true) return
   const body = typeof text === 'string' ? text : ''
   if (body.trim() === '') return
@@ -482,6 +495,7 @@ function captureSuggestion(enabled, { path, mode, draft, text, sessionId, verbs 
   // logger cannot make a captured suggestion look like a miss.
   if (progress !== null && typeof progress === 'object') progress.captured = true
   trace('capture', {
+    id,
     sessionId: clampSessionId(sessionId),
     build: PLUGIN_BUILD,
     verbs: Array.isArray(verbs) && verbs.length > 0 ? verbs : null,
@@ -2864,8 +2878,12 @@ async function composeShortDraft(ctx, session, events, options) {
         // A tail keeps the inline ghost; a rewrite replaces the whole draft.
         const mode = parsedShort.mode === 'append' ? 'append' : 'full'
         send('start', { mode })
-        captureSuggestion(capture, { sessionId, path: 'short', mode, draft: cleanDraft, text: parsedShort.text, verbs: assistantVerbs(events), progress })
-        send('final', { text: parsedShort.text, mode })
+        // composeShortDraft() has no cleanDraftForRow (that lives in composeStream):
+        // minting the id from the wrong name threw, and the catch above turned every
+        // short suggestion into "prediction failed".
+        const suggestionId = nextSuggestionId(cleanDraft)
+        captureSuggestion(capture, { sessionId, path: 'short', mode, draft: cleanDraft, text: parsedShort.text, verbs: assistantVerbs(events), progress, id: suggestionId })
+        send('final', { text: parsedShort.text, mode, id: suggestionId })
         remember(key, { kind: 'compose', text: parsedShort.text, mode, model: short.route })
         send('done', { mode })
         return true
@@ -2985,8 +3003,9 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       // The streamed mode and the parsed mode can disagree (the head was settled
       // before the marker arrived): tell the browser before the authoritative text.
       if (parsed.mode !== streamed) send('start', { mode: parsed.mode })
-      captureSuggestion(capture, { sessionId, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text, verbs: assistantVerbs(events), progress })
-      send('final', { text: parsed.text, mode: parsed.mode })
+      const suggestionId = nextSuggestionId(cleanDraft)
+      captureSuggestion(capture, { sessionId, path: 'main', mode: parsed.mode, draft: cleanDraft, text: parsed.text, verbs: assistantVerbs(events), progress, id: suggestionId })
+      send('final', { text: parsed.text, mode: parsed.mode, id: suggestionId })
       remember(key, { kind: 'compose', text: parsed.text, mode: parsed.mode, model: first.route })
       send('done', { mode: parsed.mode })
       return
@@ -3042,8 +3061,9 @@ async function produceCompose(ctx, { sessionId, draft: cleanDraft, key, events, 
       fallback: 'sentence',
       model: second.route,
     }, NEGATIVE_TTL_MS)
-    captureSuggestion(capture, { sessionId, path: 'sentence', mode: 'append', draft: cleanDraft, text: joinSentence(cleanDraft, sentence), verbs: assistantVerbs(events), progress })
-    send('final', { text: joinSentence(cleanDraft, sentence), mode: 'append' })
+    const suggestionId = nextSuggestionId(cleanDraft)
+    captureSuggestion(capture, { sessionId, path: 'sentence', mode: 'append', draft: cleanDraft, text: joinSentence(cleanDraft, sentence), verbs: assistantVerbs(events), progress, id: suggestionId })
+    send('final', { text: joinSentence(cleanDraft, sentence), mode: 'append', id: suggestionId })
     send('done', { fallback: 'sentence' })
   } catch (error) {
     if (error?.[ABORTED] === true) {
@@ -3574,7 +3594,9 @@ async function handlePredict(ctx, token, req, res) {
         draftHash: draftFingerprint(draft),
       })
     }
-    respond(res, 200, result)
+    // The id belongs to this showing, not to the cached value: the same draft asked
+    // twice is two rows to pair up, so it is minted at the transport, after the cache.
+    respond(res, 200, count > 0 ? { ...result, id: nextSuggestionId(draft) } : result)
   } catch (error) {
     if (error?.[ABORTED] === true) {
       trace('cancelled', {})
@@ -3792,7 +3814,14 @@ async function handleBeacon(token, req, res) {
       // The other half of the capture join: `stage: 'accepted'` + this hash is the
       // only way to know which offered suggestion was taken.
       draftHash: typeof body?.draftHash === 'string' ? body.draftHash.slice(0, 40) : null,
+      // The half that pairs with the capture row: `(id)` alone is enough, and it
+      // survives the draft changing between the offer and the answer.
+      id: typeof body?.id === 'string' ? body.id.slice(0, 48) : null,
       build: typeof body?.build === 'string' ? body.build.slice(0, 40) : null,
+      // Why a shown suggestion was passed over: `turn-started` (the user sent
+      // something), `dismissed` (they closed it), `replaced` (a newer one arrived).
+      // Without it "ignored" is one bucket and the curve behind it is invisible.
+      reason: typeof body?.reason === 'string' ? body.reason.slice(0, 40) : null,
     })
     respond(res, 200, { ok: true })
   } catch (error) {
@@ -3908,7 +3937,7 @@ function cacheEntries() {
 export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

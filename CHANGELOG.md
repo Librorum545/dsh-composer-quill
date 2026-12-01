@@ -1,3 +1,23 @@
+### 未发布（建议 id，以及被忽略的那一半）
+
+- 每条建议现在有一个 `<draftHash>-<序号>` 的 id：随 `final` 帧（SSE）或响应体（JSON）
+  下发，也写进 `capture` 行。缓存里不存 id —— 同一个草稿问两次是两次展示，各自一个 id。
+  `(sessionId, draftHash)` 这个旧键不够用：重触发、强制提问、切换候选都会写出同一个键，
+  而采纳行记的是按下 Tab 那一刻的草稿，两条常常对不上。
+- 新增 `event: "ignored"` 上报（`reason`: `turn-started` / `dismissed` / `replaced`），
+  带同 `id`。此前只记 `accepted`，采纳率只有分子没有分母：被展示又被走开的建议
+  一条记录都不留。
+- `capture` 仍然默认关：这三样只在用户打开开关时才写日志。
+- `followed`：建议在屏幕上、没人按 Tab，而用户自己把那截尾巴打完了。判定在浏览器里做
+  （草稿以尾巴结尾且比原草稿长），**文本不外发**，每条建议最多记一次。
+- `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced`），
+  否则「忽略」只有一个桶。
+- 新增 `dev/probes/funnel.mjs`：读本地日志，把 `produced → accepted / followed /
+  ignored（按 reason）` 按 id 配对算出来，没有 id 的旧行单独计数而不是猜。
+- 新增 6 条检查（两次展示两个 id、缓存答案也是新展示、空答案没有 id、store 记住并在
+  clear 时忘掉、两处 ignored 都带 id 且受开关保护、followed 只记一次），三处变异各自打红。
+- **没做**：`painted` / `paint-skip` 带 id（上屏率仍只能粗略估）。
+
 ### 未发布（重排目标：量完回滚，并修好探针）
 
 - `rankCandidates()` 里「与上一条助手消息重合」的惩罚版**已回滚**，回到 `+0.3` 奖励。

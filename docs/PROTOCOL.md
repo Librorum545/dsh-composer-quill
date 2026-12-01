@@ -40,7 +40,9 @@
 | `attachmentTotal` | 可选，整数。输入框里一共有几个附件——超过 8 条时，多出来的不描述，但这个数字进缓存键：删掉第 9 张图和删掉不存在的图不是同一个问题 |
 | `capture` | 可选布尔，默认 `false`。开启后宿主为每条建议写一行 `capture` 日志：`build`（规则版本，即 `package.json` 的 `version`）、`path`（`short`/`main`/`sentence`）、`mode`、`verbs`（上一条助手消息里的动词短语，最多 5 条：只取词表里的动词加「一下/完/成」这类补语，中文按含「你」的句子扫、英文按 `you should …` 或句首祈使句，`你看到 / 试过 / 你的配置` 不算；仅供「尾巴是否复述了助手派活」这一判据）、`draftChars`、`draftHash`（FNV-1a 32 位，形如 `n.1hr1wqf`）、`tailChars` 与 `tail`（建议尾巴前 60 字，若建议以草稿开头则先裁掉草稿）。**不写草稿原文**，随 `composer-quill.log` 一起 2 MB 轮转；关着时不写任何东西 |
 | `capture` 的负样本 | 同一次请求若没有产出可展示的建议，宿主写一行 `no-suggestion`：`build`、`path`、`status`（`silent`/`error`/`cancelled`/`reason`）、`verbs`、`draftChars`、`draftHash`。没有它，采纳率只有分子没有分母 |
-| `capture` 的采纳半边 | 开启后，用户按 Tab 采纳时浏览器发一条 `event: "accepted"` 的 beacon，带 `sessionId` 与 `draftHash`；宿主把它记在 `beacon` 行的 `draftHash` 字段上。两边用 `(sessionId, draftHash)` join，不需要新的请求 id |
+| `capture` 的采纳半边 | 开启后，用户按 Tab 采纳时浏览器发一条 `event: "accepted"` 的 beacon，带 `sessionId`、`id` 与 `draftHash`；宿主把它记在 `beacon` 行的同名字段上 |
+| `capture` 的忽略半边 | 同一次请求被忽略时浏览器发 `event: "ignored"`，带 `id` 与 `reason`（`turn-started` / `dismissed` / `replaced`）。没有它，采纳率只有分子没有分母：被展示又被走开的建议一条记录都不留 |
+| 建议 id | 每条建议有一个 `<draftHash>-<序号>` 的 id，随 `final` 帧（SSE）或响应体（JSON）一起下发，也写进 `capture` 行。缓存里不存 id——同一个草稿问两次是两次展示，各自一个 id。`(sessionId, draftHash)` 不够用：重触发、强制提问、切换候选都会写出同一个键，而采纳行记的是按下 Tab 那一刻的草稿 |
 | `attachments` | 可选，最多 8 条（第 9 条起不描述，但用 `attachmentTotal` 报出总数，好让模型知道自己少看了几个）。只有描述，没有字节：`kind`（`image`/`file`）、`name`（≤120 字符）、`bytes`、`receiptId`（浏览器上传后宿主给出的回执，≤200 字符）、`status`（`ready`/`uploading`/`error`/`missing`，说明回执为什么没有——上传中被等一等，被拒则要让用户重新添加）。宿主用回执换成 `ImageBlock` 或文件摘录；回执无效时模型会被告知「看不到」。`attachments` 参与缓存键：同一句话配不同图片是两个不同的问题 |
 
 请求体上限 48 KB；超时 30 s。附件本身不经过这条路由——它由浏览器上传、宿主保管。

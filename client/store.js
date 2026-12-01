@@ -386,6 +386,17 @@
       // The draft this stream was requested for. A retained proposal may belong
       // to an older draft, so the base must come from the request, not the store.
       let streamBase = ''
+      // The Host's id for the suggestion on screen (#18 follow-up). It is what a
+      // capture row and an accept/ignore line share; the draft hash alone collides
+      // on retriggers and changes when the user types while a request is in flight.
+      // What is on screen: the id the Host gave this showing, the draft it was written
+      // for, and the part nobody has typed yet. "Followed" means the user typed that
+      // part themselves instead of pressing Tab, so the comparison has to happen here —
+      // the text never leaves the browser.
+      let shownId = ''
+      let shownDraft = ''
+      let shownTail = ''
+      let followedReported = false
       // Every request gets a number, and every write has to quote it. Two keystrokes
       // and two answers used to be distinguishable only by draft text, which is the
       // same string in all the interesting races.
@@ -628,6 +639,10 @@
           acc = ''
           streamMode = 'full'
           streamBase = ''
+          shownId = ''
+          shownDraft = ''
+          shownTail = ''
+          followedReported = false
           commit(null, { phase: 'idle', kind: 'next', items: [], index: 0, error: null, itemsRequest: null })
         },
         /**
@@ -698,6 +713,28 @@
           controller = null
           controllerId = null
           commit(request, { phase: 'error', kind, items: [], index: 0, error: message, itemsRequest: null })
+        },
+        /**
+         * Remember which suggestion the Host just handed us. Empty is a valid value:
+         * an answer with no id (an older Host) must not keep crediting the last one.
+         */
+        noteSuggestionId: (id, draft, text) => {
+          shownId = typeof id === 'string' ? id : ''
+          shownDraft = typeof draft === 'string' ? draft : ''
+          const full = typeof text === 'string' ? text : ''
+          shownTail = shownDraft !== '' && full.startsWith(shownDraft) ? full.slice(shownDraft.length) : full
+          followedReported = false
+        },
+        suggestionId: () => shownId,
+        // True at most once per showing: the draft now ends with the tail that was
+        // suggested, and the user got there without Tab.
+        followed: (text) => {
+          if (followedReported || shownTail.trimEnd() === '') return false
+          const now = String(text ?? '').trimEnd()
+          if (now.length <= shownDraft.trimEnd().length) return false
+          const hit = now.endsWith(shownTail.trimEnd())
+          if (hit) followedReported = true
+          return hit
         },
       }
     }

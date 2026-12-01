@@ -1181,6 +1181,17 @@ const COVERED_DEBOUNCE_MS = 1200
       // The draft this stream was requested for. A retained proposal may belong
       // to an older draft, so the base must come from the request, not the store.
       let streamBase = ''
+      // The Host's id for the suggestion on screen (#18 follow-up). It is what a
+      // capture row and an accept/ignore line share; the draft hash alone collides
+      // on retriggers and changes when the user types while a request is in flight.
+      // What is on screen: the id the Host gave this showing, the draft it was written
+      // for, and the part nobody has typed yet. "Followed" means the user typed that
+      // part themselves instead of pressing Tab, so the comparison has to happen here —
+      // the text never leaves the browser.
+      let shownId = ''
+      let shownDraft = ''
+      let shownTail = ''
+      let followedReported = false
       // Every request gets a number, and every write has to quote it. Two keystrokes
       // and two answers used to be distinguishable only by draft text, which is the
       // same string in all the interesting races.
@@ -1423,6 +1434,10 @@ const COVERED_DEBOUNCE_MS = 1200
           acc = ''
           streamMode = 'full'
           streamBase = ''
+          shownId = ''
+          shownDraft = ''
+          shownTail = ''
+          followedReported = false
           commit(null, { phase: 'idle', kind: 'next', items: [], index: 0, error: null, itemsRequest: null })
         },
         /**
@@ -1493,6 +1508,28 @@ const COVERED_DEBOUNCE_MS = 1200
           controller = null
           controllerId = null
           commit(request, { phase: 'error', kind, items: [], index: 0, error: message, itemsRequest: null })
+        },
+        /**
+         * Remember which suggestion the Host just handed us. Empty is a valid value:
+         * an answer with no id (an older Host) must not keep crediting the last one.
+         */
+        noteSuggestionId: (id, draft, text) => {
+          shownId = typeof id === 'string' ? id : ''
+          shownDraft = typeof draft === 'string' ? draft : ''
+          const full = typeof text === 'string' ? text : ''
+          shownTail = shownDraft !== '' && full.startsWith(shownDraft) ? full.slice(shownDraft.length) : full
+          followedReported = false
+        },
+        suggestionId: () => shownId,
+        // True at most once per showing: the draft now ends with the tail that was
+        // suggested, and the user got there without Tab.
+        followed: (text) => {
+          if (followedReported || shownTail.trimEnd() === '') return false
+          const now = String(text ?? '').trimEnd()
+          if (now.length <= shownDraft.trimEnd().length) return false
+          const hit = now.endsWith(shownTail.trimEnd())
+          if (hit) followedReported = true
+          return hit
         },
       }
     }
@@ -3455,6 +3492,7 @@ const COVERED_DEBOUNCE_MS = 1200
             final: (data) => {
               bump()
               flush()
+              if (typeof data?.id !== 'undefined') ghost.noteSuggestionId(data.id, live.draft, data?.text)
               if (typeof data?.text === 'string') ghost.streamFinal(data.text, data?.mode, request)
               if (ghost.takeSuppressed?.() === true) report('suppressed', { sessionId: live.sessionId, detail: 'rewrite' })
             },
@@ -3528,6 +3566,7 @@ const COVERED_DEBOUNCE_MS = 1200
               clearSessionSuggestions(live.sessionId)
               markNoSuggestion(live.sessionId, kind, draftNow)
             }
+            ghost.noteSuggestionId(body?.id, live.draft, body?.text)
             ghost.settle(request, active, kind, items)
             saveSuggestion(live.sessionId, kind, draftNow, items, `${historyRef.current.items.length}`, kind === 'next' ? 'full' : '')
           }, (error) => {
@@ -3774,6 +3813,12 @@ const COVERED_DEBOUNCE_MS = 1200
               shown.consumed = true
               recordOutcome(shown.features, false)
               ghost.noteIgnored()
+              // `ignored` was the missing half of the measurement: an accepted row
+              // existed, but a suggestion that was shown and then walked away from
+              // left no trace, so the denominator was invisible.
+              if (latest.current.capture === true && typeof report === 'function') {
+                report('ignored', { sessionId: latest.current.sessionId, id: ghost.suggestionId(), reason: 'turn-started' })
+              }
             }
             // A turn started: stop any in-flight request and hide the ghost, but
             // keep the proposal. The row is hidden by `running` anyway, and keeping
@@ -4018,6 +4063,19 @@ const COVERED_DEBOUNCE_MS = 1200
       }, [])
 
       /**
+       * "Followed" is the third outcome: the suggestion was on screen, nobody pressed
+       * Tab, and the user typed the rest of it themselves. It is decided locally and
+       * reported once — the text itself never leaves the browser.
+       */
+      React.useEffect(() => {
+        if (latest.current.capture !== true || typeof report !== 'function') return
+        const shown = learnedShown.current
+        if (shown !== null && shown.consumed === true) return
+        if (ghost.followed?.(draft) !== true) return
+        report('followed', { sessionId: latest.current.sessionId ?? sessionId, id: ghost.suggestionId() })
+      }, [draft])
+
+      /**
        * Stop the suggestion on screen and throw away whatever is in flight.
        * `anySession` is for a Session switch: the request was made for the Session this
        * dock used to be, and its frames must not land on the new one.
@@ -4033,6 +4091,9 @@ const COVERED_DEBOUNCE_MS = 1200
           if (options?.silent !== true) {
             recordOutcome(shown.features, false)
             ghost.noteIgnored()
+            if (latest.current.capture === true && typeof report === 'function') {
+              report('ignored', { sessionId: latest.current.sessionId ?? sessionId, id: ghost.suggestionId(), reason: options?.reason ?? 'dismissed' })
+            }
           }
         }
         stopTimer()
@@ -4218,7 +4279,7 @@ const COVERED_DEBOUNCE_MS = 1200
             // back. Only when capture is on — otherwise it is a log line nobody asked
             // for.
             if (live.capture === true && typeof report === 'function' && typeof live.sessionId === 'string' && live.sessionId !== '') {
-              report('accepted', { sessionId: live.sessionId, draftHash: draftHash(live.draft), path })
+              report('accepted', { sessionId: live.sessionId, id: ghost.suggestionId(), draftHash: draftHash(live.draft), path })
             }
           }
           sendDock({ type: 'undismissed' })

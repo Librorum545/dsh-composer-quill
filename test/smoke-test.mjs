@@ -5858,6 +5858,137 @@ check('the meta samples are the ones the model actually produced', () => {
 })
 
 
+
+group('the suggestion id: one per showing, shared by both halves of the join')
+
+{
+  const { nextSuggestionId, draftFingerprint } = host.__test
+
+  check('two showings of the same draft are two ids, not one', () => {
+    // `(sessionId, draftHash)` collides on every retrigger, forced ask and cycled
+    // candidate, and the accept line reports the draft as it is at Tab time, not the
+    // one the request was made for. The id is what actually pairs them.
+    const first = nextSuggestionId('把这段日志按时间排一下')
+    const second = nextSuggestionId('把这段日志按时间排一下')
+    assert.notEqual(first, second)
+    assert.equal(first.startsWith(`${draftFingerprint('把这段日志按时间排一下')}-`), true)
+    assert.equal(second.startsWith(`${draftFingerprint('把这段日志按时间排一下')}-`), true)
+    // Readable in a log: the hash says which draft, the suffix says which attempt.
+    assert.match(first, /^[0-9a-z]+\.[0-9a-z]+-[0-9a-z]+$/)
+  })
+
+  await checkAsync('the answer the browser receives carries that id', async () => {
+    let registered = null
+    const session = {
+      id: 's-id',
+      requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+      snapshotEvents: () => [{ type: 'user/message', data: { content: [{ type: 'text', text: '这个 409 要怎么处理？' }] } }],
+    }
+    const ctx = {
+      get: () => undefined,
+      agents: { get: () => ({ session }) },
+      llm: {
+        async *stream() {
+          yield { type: 'text-delta', text: '，你先跑安装器，我在这儿等你' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+      inject: (_deps, callback) => callback({
+        effect: (fn) => { fn(); return () => {} },
+        on: () => {},
+        webServer: { register: (route) => { if (route.path === '/composer-quill/predict') registered = route; return () => {} } },
+        clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [] }) },
+      }),
+    }
+    host.apply(ctx)
+    const ask = () => new Promise((resolve) => {
+      const req = new EventEmitter()
+      req.method = 'POST'
+      req.socket = { remoteAddress: '127.0.0.1' }
+      req.headers = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'x-composer-quill-client': '1' }
+      const res = new EventEmitter()
+      res.statusCode = 0
+      res.writableEnded = false
+      res.destroyed = false
+      res.setHeader = () => {}
+      res.end = (chunk) => resolve(JSON.parse(chunk))
+      registered.handler(req, res)
+      req.emit('data', Buffer.from(JSON.stringify({ sessionId: 's-id', mode: 'compose', draft: '好' })))
+      req.emit('end')
+    })
+    // The second ask hits the product cache. The id must not be cached along with the
+    // answer: the cache holds what to say, the id belongs to this showing of it.
+    const first = await ask()
+    const second = await ask()
+    assert.equal(typeof first.id, 'string', JSON.stringify(first))
+    assert.equal(typeof second.id, 'string', JSON.stringify(second))
+    assert.equal(first.text, second.text, 'the same cached answer')
+    assert.notEqual(first.id, second.id, 'a cached answer is still a new showing')
+  })
+
+  check('an empty answer has no id to pair with', () => {
+    // The route only stamps an id when something was offered; `no-suggestion` rows
+    // carry none, so nothing can be "accepted" from a request that produced nothing.
+    const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+    assert.equal(source.includes('count > 0 ? { ...result, id: nextSuggestionId(draft) } : result'), true)
+  })
+}
+
+group('client: the id rides along, and an ignored suggestion is visible in the log')
+
+{
+  const api = moduleExports.__test
+
+  check('the store remembers which suggestion is on screen, and forgets it on clear', () => {
+    const ghost = api.createGhostStore()
+    assert.equal(ghost.suggestionId(), '')
+    ghost.noteSuggestionId('abc-1')
+    assert.equal(ghost.suggestionId(), 'abc-1')
+    // An answer with no id (an older Host) must not keep crediting the last one.
+    ghost.noteSuggestionId(undefined)
+    assert.equal(ghost.suggestionId(), '')
+    ghost.noteSuggestionId('def-2')
+    ghost.clear()
+    assert.equal(ghost.suggestionId(), '', 'a cleared suggestion has no id left to credit')
+  })
+
+  check('a suggestion the user types out themselves counts as followed, once', () => {
+    const ghost = api.createGhostStore()
+    ghost.noteSuggestionId('n.abc-1', '好', '好，你先跑安装器')
+    assert.equal(ghost.suggestionId(), 'n.abc-1')
+    // The user typed the rest instead of pressing Tab.
+    assert.equal(ghost.followed('好，你先跑安装器'), true)
+    // Reported at most once per showing.
+    assert.equal(ghost.followed('好，你先跑安装器，我看一眼'), false)
+    ghost.noteSuggestionId('n.abc-2', '好', '好，你先跑安装器')
+    // Nothing typed beyond the draft is not following it.
+    assert.equal(ghost.followed('好'), false)
+    assert.equal(ghost.followed('好，我先跑一遍'), false)
+    // Trailing whitespace is not a difference.
+    assert.equal(ghost.followed('好，你先跑安装器\n'), true)
+    // A new showing starts over.
+    ghost.noteSuggestionId('n.abc-3', '好', '好，你先跑安装器')
+    assert.equal(ghost.followed('好，你先跑安装器'), true)
+  })
+
+  check('an ignored suggestion is reported with that id', () => {
+    const hooks = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
+    const dock = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+    // Without this line the denominator of the acceptance rate is invisible: a
+    // suggestion that was shown and walked away from left no trace at all.
+    for (const source of [hooks, dock]) {
+      const at = source.indexOf("report('ignored'")
+      assert.equal(at > 0, true)
+      const block = source.slice(Math.max(0, at - 260), at + 220)
+      assert.equal(block.includes('ghost.suggestionId()'), true, 'the report carries the id')
+      // `live` only exists inside accept(); the running effect and dismissAll read
+      // the component's `latest` ref instead, so accept either spelling of the gate.
+      const gated = block.includes('live.capture === true') || block.includes('latest.current.capture === true')
+      assert.equal(gated, true, 'and only when capture is on')
+    }
+  })
+}
+
 const summary = [
   '',
   `${passed} passed`,

@@ -98,6 +98,19 @@
       }, [])
 
       /**
+       * "Followed" is the third outcome: the suggestion was on screen, nobody pressed
+       * Tab, and the user typed the rest of it themselves. It is decided locally and
+       * reported once — the text itself never leaves the browser.
+       */
+      React.useEffect(() => {
+        if (latest.current.capture !== true || typeof report !== 'function') return
+        const shown = learnedShown.current
+        if (shown !== null && shown.consumed === true) return
+        if (ghost.followed?.(draft) !== true) return
+        report('followed', { sessionId: latest.current.sessionId ?? sessionId, id: ghost.suggestionId() })
+      }, [draft])
+
+      /**
        * Stop the suggestion on screen and throw away whatever is in flight.
        * `anySession` is for a Session switch: the request was made for the Session this
        * dock used to be, and its frames must not land on the new one.
@@ -113,6 +126,9 @@
           if (options?.silent !== true) {
             recordOutcome(shown.features, false)
             ghost.noteIgnored()
+            if (latest.current.capture === true && typeof report === 'function') {
+              report('ignored', { sessionId: latest.current.sessionId ?? sessionId, id: ghost.suggestionId(), reason: options?.reason ?? 'dismissed' })
+            }
           }
         }
         stopTimer()
@@ -298,7 +314,7 @@
             // back. Only when capture is on — otherwise it is a log line nobody asked
             // for.
             if (live.capture === true && typeof report === 'function' && typeof live.sessionId === 'string' && live.sessionId !== '') {
-              report('accepted', { sessionId: live.sessionId, draftHash: draftHash(live.draft), path })
+              report('accepted', { sessionId: live.sessionId, id: ghost.suggestionId(), draftHash: draftHash(live.draft), path })
             }
           }
           sendDock({ type: 'undismissed' })

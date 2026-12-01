@@ -610,6 +610,7 @@
             final: (data) => {
               bump()
               flush()
+              if (typeof data?.id !== 'undefined') ghost.noteSuggestionId(data.id, live.draft, data?.text)
               if (typeof data?.text === 'string') ghost.streamFinal(data.text, data?.mode, request)
               if (ghost.takeSuppressed?.() === true) report('suppressed', { sessionId: live.sessionId, detail: 'rewrite' })
             },
@@ -683,6 +684,7 @@
               clearSessionSuggestions(live.sessionId)
               markNoSuggestion(live.sessionId, kind, draftNow)
             }
+            ghost.noteSuggestionId(body?.id, live.draft, body?.text)
             ghost.settle(request, active, kind, items)
             saveSuggestion(live.sessionId, kind, draftNow, items, `${historyRef.current.items.length}`, kind === 'next' ? 'full' : '')
           }, (error) => {
@@ -929,6 +931,12 @@
               shown.consumed = true
               recordOutcome(shown.features, false)
               ghost.noteIgnored()
+              // `ignored` was the missing half of the measurement: an accepted row
+              // existed, but a suggestion that was shown and then walked away from
+              // left no trace, so the denominator was invisible.
+              if (latest.current.capture === true && typeof report === 'function') {
+                report('ignored', { sessionId: latest.current.sessionId, id: ghost.suggestionId(), reason: 'turn-started' })
+              }
             }
             // A turn started: stop any in-flight request and hide the ghost, but
             // keep the proposal. The row is hidden by `running` anyway, and keeping
