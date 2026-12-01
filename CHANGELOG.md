@@ -18,6 +18,8 @@
   clear 时忘掉、两处 ignored 都带 id 且受开关保护、followed 只记一次），三处变异各自打红。
 - **没做**：`painted` / `paint-skip` 带 id（上屏率仍只能粗略估）。
 
+- `dev/probes/funnel.mjs` 默认看 **21 天**（正好是 8 MB 轮转能留住的范围），并按 `path`（`short` / `main` / `sentence`）分组出表——三条路径问的问题不同，比率只在自己的行里可比。只在有 `capture` 行的 id 上算漏斗；采纳行的 `capture` 已经轮转掉时单列「unpaired」，`capture` 行早于 id 出现的单列计数，避免把 `produced: 0` 误看成「capture 关着」。
+
 ### 未发布（重排目标：量完回滚，并修好探针）
 
 - `rankCandidates()` 里「与上一条助手消息重合」的惩罚版**已回滚**，回到 `+0.3` 奖励。

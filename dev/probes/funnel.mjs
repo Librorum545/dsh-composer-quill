@@ -3,8 +3,8 @@
  * how many reached the screen, and what happened to them (accepted / followed /
  * ignored). Reads the plugin's own log locally — nothing here talks to the network.
  *
- *   node dev/probes/funnel.mjs                       # today's log
- *   node dev/probes/funnel.mjs --days=7              # the rotated files too
+ *   node dev/probes/funnel.mjs                       # three weeks (the rotation keeps them)
+ *   node dev/probes/funnel.mjs --days=1              # today only
  *   DSH_COMPOSER_QUILL_LOG=/path/to.log node dev/probes/funnel.mjs
  *
  * Join key: the suggestion `id` (`<draftHash>-<seq>`). Rows without it — anything
@@ -19,7 +19,9 @@ const arg = (name, fallback = null) => {
   const hit = process.argv.find((item) => item.startsWith(`--${name}=`))
   return hit === undefined ? fallback : hit.slice(name.length + 3)
 }
-const days = Number(arg('days', '1'))
+// Three weeks by default: that is what `LOG_MAX_BYTES = 8 MB` keeps, so the default
+// view is "everything the rotation still has" instead of a window that quietly misses it.
+const days = Number(arg('days', '21'))
 const base = process.env.DSH_COMPOSER_QUILL_LOG ?? join(homedir(), '.dsh', 'composer-quill.log')
 
 const files = [base]
@@ -41,8 +43,9 @@ for (const file of files) {
 
 /** `{ id: { produced, accepted, followed, ignored, reasons } }` */
 const byId = new Map()
+let captureWithoutId = 0
 const slot = (id) => {
-  if (!byId.has(id)) byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, paths: new Set() })
+  if (!byId.has(id)) byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null })
   return byId.get(id)
 }
 let orphanAccepted = 0
@@ -50,10 +53,16 @@ let orphanIgnored = 0
 let noSuggestion = 0
 
 for (const row of rows) {
+  if (row.event === 'capture' && typeof row.id !== 'string') {
+    // Written before the id existed: it counts nothing, but saying so keeps `produced: 0`
+    // from looking like "capture is off".
+    captureWithoutId += 1
+    continue
+  }
   if (row.event === 'capture' && typeof row.id === 'string') {
     const entry = slot(row.id)
     entry.produced += 1
-    if (typeof row.path === 'string') entry.paths.add(row.path)
+    if (typeof row.path === 'string') entry.path = row.path
     continue
   }
   if (row.event === 'no-suggestion') {
@@ -78,12 +87,22 @@ for (const row of rows) {
   }
 }
 
-const produced = [...byId.values()].reduce((sum, entry) => sum + entry.produced, 0)
-const accepted = [...byId.values()].reduce((sum, entry) => sum + entry.accepted, 0)
-const followed = [...byId.values()].reduce((sum, entry) => sum + entry.followed, 0)
-const ignored = [...byId.values()].reduce((sum, entry) => sum + entry.ignored, 0)
+// Only ids with a `capture` row belong in the funnel: an `accepted` row whose capture row
+// has already rotated away cannot say how many suggestions were shown, and counting it
+// would make `silent` negative and the path table claim a path it never came from.
+const matched = [...byId.values()].filter((entry) => entry.produced > 0)
+const orphans = [...byId.values()].filter((entry) => entry.produced === 0)
+const sum = (list, field) => list.reduce((total, entry) => total + entry[field], 0)
+const produced = sum(matched, 'produced')
+const accepted = sum(matched, 'accepted')
+const followed = sum(matched, 'followed')
+const ignored = sum(matched, 'ignored')
 const shown = produced
 const taken = accepted + followed
+const silent = matched.reduce((total, entry) => {
+  return total + Math.max(0, entry.produced - entry.accepted - entry.followed - entry.ignored)
+}, 0)
+const orphanTaken = sum(orphans, 'accepted') + sum(orphans, 'followed')
 const pct = (part, whole) => (whole === 0 ? '—' : `${((part / whole) * 100).toFixed(1)}%`)
 
 const reasons = {}
@@ -98,11 +117,42 @@ console.log(`produced        ${produced}`)
 console.log(`  accepted      ${accepted}   (${pct(accepted, shown)} of produced)`)
 console.log(`  followed      ${followed}   (${pct(followed, shown)} of produced)`)
 console.log(`  ignored       ${ignored}   (${pct(ignored, shown)} of produced)`)
-console.log(`  silent        ${shown - taken - ignored}   (shown, then nothing recorded)`)
+console.log(`  silent        ${silent}   (shown, then nothing recorded)`)
 console.log(`no-suggestion   ${noSuggestion}   (asked, nothing worth showing)`)
 console.log('')
 console.log(`acceptance (Tab)        ${pct(accepted, shown)}`)
 console.log(`acceptance + followed   ${pct(taken, shown)}`)
+
+// Per path: the three code paths ask the model different questions, so their rates are
+// only comparable inside one row.
+const paths = new Map()
+for (const entry of matched) {
+  const key = entry.path ?? '(unknown)'
+  if (!paths.has(key)) paths.set(key, { produced: 0, accepted: 0, followed: 0, ignored: 0 })
+  const row = paths.get(key)
+  row.produced += entry.produced
+  row.accepted += entry.accepted
+  row.followed += entry.followed
+  row.ignored += entry.ignored
+}
+if (paths.size > 0) {
+  console.log('')
+  console.log('by path:')
+  console.log(`  ${'path'.padEnd(10)} ${'produced'.padStart(9)} ${'accepted'.padStart(9)} ${'followed'.padStart(9)} ${'ignored'.padStart(8)}  taken`)
+  for (const [key, row] of [...paths.entries()].sort((a, b) => b[1].produced - a[1].produced)) {
+    const took = row.accepted + row.followed
+    console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
+  }
+}
+if (captureWithoutId > 0) {
+  console.log('')
+  console.log(`capture rows from before the id existed: ${captureWithoutId} (cannot be paired; restart DSH to get ids)`)
+}
+if (orphans.length > 0) {
+  console.log('')
+  console.log(`unpaired: ${orphans.length} ids taken or ignored whose capture row has rotated away`)
+  console.log(`  accepted/followed among them: ${orphanTaken}`)
+}
 if (Object.keys(reasons).length > 0) {
   console.log('')
   console.log('ignored by reason:')
@@ -110,10 +160,10 @@ if (Object.keys(reasons).length > 0) {
     console.log(`  ${reason.padEnd(14)} ${count}`)
   }
 }
-const orphans = orphanAccepted + orphanIgnored
-if (orphans > 0) {
+const unlabelled = orphanAccepted + orphanIgnored
+if (unlabelled > 0) {
   console.log('')
-  console.log(`rows without an id: ${orphans} (written before the id existed; not counted above)`)
+  console.log(`rows without an id: ${unlabelled} (written before the id existed; not counted above)`)
 }
 const newest = files.map((file) => (existsSync(file) ? statSync(file).mtime : null)).filter(Boolean).sort().pop()
 if (newest !== undefined) console.log(`\nnewest file written: ${newest.toISOString()}`)
