@@ -395,6 +395,7 @@
       // the text never leaves the browser.
       let shownId = ''
       let shownDraft = ''
+      let typedOverReported = false
       let shownTail = ''
       let followedReported = false
       // Every request gets a number, and every write has to quote it. Two keystrokes
@@ -641,6 +642,7 @@
           streamBase = ''
           shownId = ''
           shownDraft = ''
+          typedOverReported = false
           shownTail = ''
           followedReported = false
           commit(null, { phase: 'idle', kind: 'next', items: [], index: 0, error: null, itemsRequest: null })
@@ -724,8 +726,20 @@
           const full = typeof text === 'string' ? text : ''
           shownTail = shownDraft !== '' && full.startsWith(shownDraft) ? full.slice(shownDraft.length) : full
           followedReported = false
+          typedOverReported = false
         },
         suggestionId: () => shownId,
+        // True at most once per showing: the text moved off the draft the tail was
+        // written for, so this suggestion was neither accepted nor dismissed — it was
+        // typed over. Without this bucket it counts as silence, mixed in with closed
+        // windows and reloads.
+        typedOver: (text) => {
+          if (typedOverReported || shownDraft === '') return false
+          const now = String(text ?? '')
+          if (now.startsWith(shownDraft)) return false
+          typedOverReported = true
+          return true
+        },
         // True at most once per showing: the draft now ends with the tail that was
         // suggested, and the user got there without Tab.
         followed: (text) => {

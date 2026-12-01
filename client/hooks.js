@@ -975,6 +975,16 @@
       const sameAttachments = askedKey === (attachmentKey ?? '')
         React.useEffect(() => {
           if (draft.trim() !== '') sendDock({ type: 'typed' })
+          // A suggestion the user typed past never became accepted or dismissed; with
+          // no record of it the funnel shows silence, indistinguishable from a closed
+          // window. Report it once, and only once the text has left that draft.
+          if (latest.current.capture === true && ghost.typedOver(draft)) {
+            report('ignored', {
+              sessionId: latest.current.sessionId ?? undefined,
+              id: ghost.suggestionId(),
+              reason: 'typed-over',
+            })
+          }
           if (!composeEnabled || sessionId === null || running || settings.mode === 'manual') return
           if (draft.trim().length < MIN_DRAFT_CHARS) {
             // Only this Session's compose answer may be dropped here: right after a switch

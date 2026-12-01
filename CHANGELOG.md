@@ -10,7 +10,10 @@
 - `capture` 仍然默认关：这三样只在用户打开开关时才写日志。
 - `followed`：建议在屏幕上、没人按 Tab，而用户自己把那截尾巴打完了。判定在浏览器里做
   （草稿以尾巴结尾且比原草稿长），**文本不外发**，每条建议最多记一次。
-- `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced`），
+- 新增 `typed-over` 这个 `reason`：用户把草稿改成不再延续这条建议的样子（`!draft.startsWith(shownDraft)`），
+  既没采纳也没按 Esc。以前这种情况什么都不记，和「窗口关掉、页面重载」一起算成 `silent`；
+  现在 `silent` 只剩「一条事件都没有」，而 `typed-over` 单独可看。
+- `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced` / `typed-over`），
   否则「忽略」只有一个桶。
 - 新增 `dev/probes/funnel.mjs`：读本地日志，把 `produced → accepted / followed /
   ignored（按 reason）` 按 id 配对算出来，没有 id 的旧行单独计数而不是猜。

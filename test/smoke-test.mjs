@@ -5890,6 +5890,36 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/^\d/.test(first), false)
   })
 
+  check('typing past a suggestion is its own bucket, not silence', () => {
+    // `silent` used to mean two different things: "the user typed past it" and "nothing
+    // was ever recorded" (closed window, reload). They have different fixes, so they get
+    // different buckets.
+    const store = moduleExports.__test.createGhostStore()
+    store.noteSuggestionId('abc-1', '把这段日志', '把这段日志按时间排')
+    // Still the same draft, or a longer one that starts with it (the usual case while
+    // typing): the tail may still apply, so nothing to report yet.
+    assert.equal(store.typedOver('把这段日志'), false)
+    assert.equal(store.typedOver('把这段日志按时间'), false)
+    // Edited back into the draft: the tail no longer applies. Reported once...
+    assert.equal(store.typedOver('换个说法：把这段日志'), true)
+    assert.equal(store.typedOver('换个说法：把这段日志，再说'), false)
+    // ...and a new showing starts a new bucket.
+    store.noteSuggestionId('abc-2', '好的', '好的，我这就去')
+    assert.equal(store.typedOver('算了，不等了'), true)
+    // Clearing the composer is the accept/clear path, not a typed-over.
+    store.clear()
+    assert.equal(store.typedOver('随便什么'), false)
+  })
+
+  check('the client reports that bucket with the reason the funnel groups by', () => {
+    const source = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
+    assert.equal(source.includes("reason: 'typed-over'"), true)
+    const at = source.indexOf("reason: 'typed-over'")
+    const window = source.slice(Math.max(0, at - 400), at)
+    assert.equal(window.includes('typedOver(draft)'), true)
+    assert.equal(window.includes('capture === true'), true)
+  })
+
   check('hydrating a stored suggestion is what mints that id', () => {
     // The helper existing is not the wiring: the hydrate branch has to remember the
     // id, otherwise the accept button still reports an empty one.

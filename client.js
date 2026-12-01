@@ -1190,6 +1190,7 @@ const COVERED_DEBOUNCE_MS = 1200
       // the text never leaves the browser.
       let shownId = ''
       let shownDraft = ''
+      let typedOverReported = false
       let shownTail = ''
       let followedReported = false
       // Every request gets a number, and every write has to quote it. Two keystrokes
@@ -1436,6 +1437,7 @@ const COVERED_DEBOUNCE_MS = 1200
           streamBase = ''
           shownId = ''
           shownDraft = ''
+          typedOverReported = false
           shownTail = ''
           followedReported = false
           commit(null, { phase: 'idle', kind: 'next', items: [], index: 0, error: null, itemsRequest: null })
@@ -1519,8 +1521,20 @@ const COVERED_DEBOUNCE_MS = 1200
           const full = typeof text === 'string' ? text : ''
           shownTail = shownDraft !== '' && full.startsWith(shownDraft) ? full.slice(shownDraft.length) : full
           followedReported = false
+          typedOverReported = false
         },
         suggestionId: () => shownId,
+        // True at most once per showing: the text moved off the draft the tail was
+        // written for, so this suggestion was neither accepted nor dismissed — it was
+        // typed over. Without this bucket it counts as silence, mixed in with closed
+        // windows and reloads.
+        typedOver: (text) => {
+          if (typedOverReported || shownDraft === '') return false
+          const now = String(text ?? '')
+          if (now.startsWith(shownDraft)) return false
+          typedOverReported = true
+          return true
+        },
         // True at most once per showing: the draft now ends with the tail that was
         // suggested, and the user got there without Tab.
         followed: (text) => {
@@ -3867,6 +3881,16 @@ const COVERED_DEBOUNCE_MS = 1200
       const sameAttachments = askedKey === (attachmentKey ?? '')
         React.useEffect(() => {
           if (draft.trim() !== '') sendDock({ type: 'typed' })
+          // A suggestion the user typed past never became accepted or dismissed; with
+          // no record of it the funnel shows silence, indistinguishable from a closed
+          // window. Report it once, and only once the text has left that draft.
+          if (latest.current.capture === true && ghost.typedOver(draft)) {
+            report('ignored', {
+              sessionId: latest.current.sessionId ?? undefined,
+              id: ghost.suggestionId(),
+              reason: 'typed-over',
+            })
+          }
           if (!composeEnabled || sessionId === null || running || settings.mode === 'manual') return
           if (draft.trim().length < MIN_DRAFT_CHARS) {
             // Only this Session's compose answer may be dropped here: right after a switch
