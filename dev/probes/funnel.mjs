@@ -53,7 +53,7 @@ let orphanIgnored = 0
 let noSuggestion = 0
 
 for (const row of rows) {
-  if (row.event === 'capture' && typeof row.id !== 'string') {
+  if (row.event === 'capture' && (typeof row.id !== 'string' || row.id === '')) {
     // Written before the id existed: it counts nothing, but saying so keeps `produced: 0`
     // from looking like "capture is off".
     captureWithoutId += 1
@@ -71,7 +71,10 @@ for (const row of rows) {
   }
   if (row.event === 'beacon') {
     const stage = row.stage ?? row.event2
-    const id = typeof row.id === 'string' ? row.id : null
+    // An empty id is not an id: the client reports it when the suggestion it dismissed
+    // came from the local cache and never had one, and lumping those under '' would make
+    // one phantom entry pretend to be every such dismissal.
+    const id = typeof row.id === 'string' && row.id !== '' ? row.id : null
     if (stage !== 'accepted' && stage !== 'followed' && stage !== 'ignored') continue
     if (id === null) {
       if (stage === 'accepted') orphanAccepted += 1
@@ -150,7 +153,7 @@ if (captureWithoutId > 0) {
 }
 if (orphans.length > 0) {
   console.log('')
-  console.log(`unpaired: ${orphans.length} ids taken or ignored whose capture row has rotated away`)
+  console.log(`unpaired: ${orphans.length} ids taken or ignored with no capture row (capture was off, or the row rotated away)`)
   console.log(`  accepted/followed among them: ${orphanTaken}`)
 }
 if (Object.keys(reasons).length > 0) {
