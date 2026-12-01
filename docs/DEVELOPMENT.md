@@ -315,3 +315,5 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 - 建议显示时 `Tab` 被采纳占用；`Esc` 关掉后 `Tab` 交还宿主——S35 用**可信**键（`page.keyboard`）验证焦点真的移走，合成事件不触发焦点遍历
 
 测试能证明的属性有限：读屏器实际怎么念、念得对不对，只能人耳确认。
+
+- `dev/probes/fabrication.mjs`：机械编造探针，`--gate` 有编造即退出 1。
