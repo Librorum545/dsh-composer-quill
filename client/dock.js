@@ -24,6 +24,10 @@
        * the model the same question again.
        */
       const hydratedFor = React.useRef('')
+      // A suggestion restored from storage never reached the host, so it has no id of
+      // its own. Mint a local one so a later accept or dismissal can still be paired:
+      // the `restored-` prefix keeps it out of the host's `<hash>-<seq>` namespace.
+      const restoredSeq = React.useRef(0)
       const hydrateStored = (kind, forDraft) => {
         if (!enabled || sessionId === null) return false
         // A saved suggestion was written without the composer's attachments: with
@@ -40,6 +44,8 @@
         // Only a suggestion that reached the screen may claim the marker: a
         // rejected hydrate (live result, in-flight request) must stay retryable.
         if (shown) {
+          restoredSeq.current += 1
+          ghost.noteSuggestionId(restoredSuggestionId(forDraft, restoredSeq.current), forDraft, items[0] ?? '')
           hydratedFor.current = marker
             // The store answered this exact question: a request for it would be pure
             // waste, so the request path consults this before spending a call.

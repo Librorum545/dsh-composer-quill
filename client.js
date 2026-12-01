@@ -1746,6 +1746,16 @@ const COVERED_DEBOUNCE_MS = 1200
       return `${value.length.toString(36)}.${hash.toString(36)}`
     }
 
+    /**
+     * The id a suggestion restored from the local cache carries. It never reached
+     * the Host, so the Host never gave it one; a local id keeps a later accept or
+     * dismissal pairable while staying outside the Host's `<draftHash>-<seq>`
+     * namespace (which always starts with a digit).
+     */
+    function restoredSuggestionId(draft, seq) {
+      return `restored-${draftHash(draft)}-${seq}`
+    }
+
     function suggestionKey(sessionId, kind, draft, epoch = 0) {
       return `${sessionId ?? ''}|${kind}|#${draftHash(draft)}|${epoch}|${configScope()}`
     }
@@ -3989,6 +3999,10 @@ const COVERED_DEBOUNCE_MS = 1200
        * the model the same question again.
        */
       const hydratedFor = React.useRef('')
+      // A suggestion restored from storage never reached the host, so it has no id of
+      // its own. Mint a local one so a later accept or dismissal can still be paired:
+      // the `restored-` prefix keeps it out of the host's `<hash>-<seq>` namespace.
+      const restoredSeq = React.useRef(0)
       const hydrateStored = (kind, forDraft) => {
         if (!enabled || sessionId === null) return false
         // A saved suggestion was written without the composer's attachments: with
@@ -4005,6 +4019,8 @@ const COVERED_DEBOUNCE_MS = 1200
         // Only a suggestion that reached the screen may claim the marker: a
         // rejected hydrate (live result, in-flight request) must stay retryable.
         if (shown) {
+          restoredSeq.current += 1
+          ghost.noteSuggestionId(restoredSuggestionId(forDraft, restoredSeq.current), forDraft, items[0] ?? '')
           hydratedFor.current = marker
             // The store answered this exact question: a request for it would be pure
             // waste, so the request path consults this before spending a call.
@@ -5243,6 +5259,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { zh, en, labelLine, attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { zh, en, labelLine, attachmentPort, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, restoredSuggestionId, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })

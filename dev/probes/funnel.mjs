@@ -44,6 +44,7 @@ for (const file of files) {
 /** `{ id: { produced, accepted, followed, ignored, reasons } }` */
 const byId = new Map()
 let captureWithoutId = 0
+let restoredTaken = 0
 const slot = (id) => {
   if (!byId.has(id)) byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null })
   return byId.get(id)
@@ -76,6 +77,13 @@ for (const row of rows) {
     // one phantom entry pretend to be every such dismissal.
     const id = typeof row.id === 'string' && row.id !== '' ? row.id : null
     if (stage !== 'accepted' && stage !== 'followed' && stage !== 'ignored') continue
+    // A suggestion restored from the client cache never reached the host, so it can
+    // never have a capture row: counting it as unpaired would blame capture for
+    // something it was never asked about.
+    if (typeof row.id === 'string' && row.id.startsWith('restored-')) {
+      restoredTaken += 1
+      continue
+    }
     if (id === null) {
       if (stage === 'accepted') orphanAccepted += 1
       else orphanIgnored += 1
@@ -146,6 +154,10 @@ if (paths.size > 0) {
     const took = row.accepted + row.followed
     console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
   }
+}
+if (restoredTaken > 0) {
+  console.log('')
+  console.log(`restored from cache: ${restoredTaken} taken (no capture row by design)`)
 }
 if (captureWithoutId > 0) {
   console.log('')

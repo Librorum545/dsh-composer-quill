@@ -5876,6 +5876,31 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     // Readable in a log: the hash says which draft, the suffix says which attempt.
     assert.match(first, /^[0-9a-z]+\.[0-9a-z]+-[0-9a-z]+$/)
   })
+  check('a restored suggestion carries a local id that can never be a host id', () => {
+    // A suggestion replayed from the local cache never reached the Host, so the Host
+    // has no id for it. Without one, a later accept or dismissal lands in the funnel
+    // as `rows without an id` and that whole class of suggestions is invisible.
+    const first = moduleExports.__test.restoredSuggestionId('好', 1)
+    const second = moduleExports.__test.restoredSuggestionId('好', 2)
+    assert.equal(first.startsWith('restored-'), true)
+    assert.match(first, /^restored-\S+-1$/)
+    assert.notEqual(first, second)
+    // Host ids start with a digit (see the check above), so the two namespaces can
+    // never collide however many times a page mints one.
+    assert.equal(/^\d/.test(first), false)
+  })
+
+  check('hydrating a stored suggestion is what mints that id', () => {
+    // The helper existing is not the wiring: the hydrate branch has to remember the
+    // id, otherwise the accept button still reports an empty one.
+    const source = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+    const at = source.indexOf('if (shown) {')
+    assert.equal(at > 0, true)
+    const window = source.slice(at, at + 600)
+    assert.equal(window.includes('restoredSuggestionId(forDraft'), true)
+    assert.equal(window.includes('noteSuggestionId'), true)
+  })
+
 
   await checkAsync('the answer the browser receives carries that id', async () => {
     let registered = null

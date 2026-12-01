@@ -16,6 +16,10 @@
   ignored（按 reason）` 按 id 配对算出来，没有 id 的旧行单独计数而不是猜。
 - 新增 6 条检查（两次展示两个 id、缓存答案也是新展示、空答案没有 id、store 记住并在
   clear 时忘掉、两处 ignored 都带 id 且受开关保护、followed 只记一次），三处变异各自打红。
+- 从本地缓存恢复的建议（刷新后重放、没有走过宿主）在恢复时铸一个本地 id
+  `restored-<draftHash>-<序号>`：前缀 `restored-` 与宿主的 `<hash>-<序号>` 命名空间不重叠，
+  不会撞；漏斗把它单列成「restored from cache」，不算 `unpaired`——否则这一类建议的采纳
+  与忽略全都会落进「没有 id 的行」，看起来像 capture 漏了。
 - **没做**：`painted` / `paint-skip` 带 id（上屏率仍只能粗略估）。
 
 - `dev/probes/funnel.mjs` 默认看 **21 天**（正好是 8 MB 轮转能留住的范围），并按 `path`（`short` / `main` / `sentence`）分组出表——三条路径问的问题不同，比率只在自己的行里可比。只在有 `capture` 行的 id 上算漏斗；采纳行的 `capture` 已经轮转掉时单列「unpaired」，`capture` 行早于 id 出现的单列计数，避免把 `produced: 0` 误看成「capture 关着」。

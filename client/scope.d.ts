@@ -48,5 +48,6 @@ declare function boundedNumber(draft: string, fallback: number, min: number, max
 declare function historyRetryDelay(attempt: number): number | null
 declare function learningMatches(shown: { text?: string } | null | undefined, accepted: string): boolean
 declare function composerForDock(sessionId: string | null): Element | null
+declare function restoredSuggestionId(draft: string, seq: number): string
 
 declare function beaconTally(): { sent: number; failed: number }
