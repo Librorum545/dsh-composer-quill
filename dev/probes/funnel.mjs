@@ -46,11 +46,14 @@ const byId = new Map()
 let captureWithoutId = 0
 let restoredTaken = 0
 const slot = (id) => {
-  if (!byId.has(id)) byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null })
+  if (!byId.has(id)) {
+    byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null, resolved: '' })
+  }
   return byId.get(id)
 }
 let orphanAccepted = 0
 let orphanIgnored = 0
+let conflicts = 0
 let noSuggestion = 0
 
 for (const row of rows) {
@@ -90,10 +93,19 @@ for (const row of rows) {
       continue
     }
     const entry = slot(id)
-    entry[stage] += 1
-    if (stage === 'ignored') {
-      const reason = typeof row.reason === 'string' ? row.reason : 'unknown'
-      entry.reasons[reason] = (entry.reasons[reason] ?? 0) + 1
+    // One showing resolves once. A log that spans an upgrade can carry two different
+    // stages for the same id; counting both would let the buckets overlap and make
+    // `produced` disagree with their sum, so the first row wins and the rest are
+    // reported as conflicts instead of silently inflated.
+    if (entry.resolved === '') {
+      entry.resolved = stage
+      entry[stage] += 1
+      if (stage === 'ignored') {
+        const reason = typeof row.reason === 'string' ? row.reason : 'unknown'
+        entry.reasons[reason] = (entry.reasons[reason] ?? 0) + 1
+      }
+    } else if (entry.resolved !== stage) {
+      conflicts += 1
     }
   }
 }
@@ -154,6 +166,10 @@ if (paths.size > 0) {
     const took = row.accepted + row.followed
     console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
   }
+}
+if (conflicts > 0) {
+  console.log('')
+  console.log(`conflicting rows: ${conflicts} (one id reported twice; kept the first stage)`)
 }
 if (restoredTaken > 0) {
   console.log('')

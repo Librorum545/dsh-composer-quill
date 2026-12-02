@@ -19,6 +19,8 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { homedir, tmpdir as tmpdirOf } from 'node:os'
 import { tmpdir } from 'node:os'
 import { buildClient } from '../dev/tools/build-client.mjs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 // --- runner -----------------------------------------------------------------
 // Zero dependencies on purpose: the suite has to run from a bare checkout, and
@@ -5909,6 +5911,56 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     // Clearing the composer is the accept/clear path, not a typed-over.
     store.clear()
     assert.equal(store.typedOver('随便什么'), false)
+  })
+
+  check('deleting text is typed over, and the two outcomes never double count', () => {
+    // The boundary the funnel depends on: one showing resolves into exactly one bucket.
+    const draft = '把这段日志按时间排一下'
+    const store = moduleExports.__test.createGhostStore()
+    store.noteSuggestionId('id-1', draft, `${draft}，谢谢`)
+    // Deleting half the draft leaves text that no longer starts with it: typed over.
+    assert.equal(store.typedOver('把这段日'), true)
+    // ...and the tail typed back in by hand afterwards is the same showing, not a second
+    // bucket: the first resolution wins.
+    assert.equal(store.followed(`${draft}，谢谢`), false)
+
+    const second = moduleExports.__test.createGhostStore()
+    second.noteSuggestionId('id-2', draft, `${draft}，谢谢`)
+    // Typed the tail out: followed, once.
+    assert.equal(second.followed(`${draft}，谢谢`), true)
+    // Keeping on typing after that does not turn it into a typed-over.
+    assert.equal(second.typedOver('算了，不用了'), false)
+
+    const third = moduleExports.__test.createGhostStore()
+    third.noteSuggestionId('id-3', draft, `${draft}，谢谢`)
+    // Growing the draft while it still starts with the shown one resolves nothing.
+    assert.equal(third.typedOver(`${draft}再`), false)
+    assert.equal(third.followed(`${draft}再`), false)
+  })
+
+  check('the funnel resolves one id to one bucket, and says when a log disagrees', () => {
+    // The probe is what the numbers come from, so its arithmetic gets the same
+    // treatment as the plugin: a log that carries two stages for one id must not
+    // inflate two buckets.
+    const dir = mkdtempSync(join(tmpdir(), 'quill-funnel-'))
+    const log = join(dir, 'composer-quill.log')
+    writeFileSync(log, [
+      JSON.stringify({ at: '2026-12-02T05:00:00.000Z', event: 'capture', id: '9.aaa-1', path: 'main' }),
+      JSON.stringify({ at: '2026-12-02T05:00:01.000Z', event: 'beacon', stage: 'ignored', reason: 'typed-over', id: '9.aaa-1' }),
+      JSON.stringify({ at: '2026-12-02T05:00:02.000Z', event: 'beacon', stage: 'followed', id: '9.aaa-1' }),
+      JSON.stringify({ at: '2026-12-02T05:00:03.000Z', event: 'capture', id: '9.bbb-2', path: 'main' }),
+    ].join('\n') + '\n', 'utf8')
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url))], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: log },
+      encoding: 'utf8',
+    })
+    rmSync(dir, { recursive: true, force: true })
+    assert.equal(run.status, 0)
+    const out = String(run.stdout ?? '')
+    assert.equal(/produced\s+2/.test(out), true)
+    assert.equal(/ignored\s+1/.test(out), true)
+    assert.equal(/followed\s+0/.test(out), true)
+    assert.equal(/conflicting rows: 1/.test(out), true)
   })
 
   check('the client reports that bucket with the reason the funnel groups by', () => {

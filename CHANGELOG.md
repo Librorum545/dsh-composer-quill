@@ -13,6 +13,9 @@
 - 新增 `typed-over` 这个 `reason`：用户把草稿改成不再延续这条建议的样子（`!draft.startsWith(shownDraft)`），
   既没采纳也没按 Esc。以前这种情况什么都不记，和「窗口关掉、页面重载」一起算成 `silent`；
   现在 `silent` 只剩「一条事件都没有」，而 `typed-over` 单独可看。
+- 一次展示只归一个桶：`followed` 与 `typed-over` 共用一个「已裁定」标记，先到者生效。
+  删掉一半草稿再自己把尾巴打回来，不会被记成两次；漏斗侧也只认第一条裁定，并把同一 id
+  的第二种阶段计成 `conflicting rows`，不计入两个桶。
 - `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced` / `typed-over`），
   否则「忽略」只有一个桶。
 - 新增 `dev/probes/funnel.mjs`：读本地日志，把 `produced → accepted / followed /

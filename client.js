@@ -1190,9 +1190,12 @@ const COVERED_DEBOUNCE_MS = 1200
       // the text never leaves the browser.
       let shownId = ''
       let shownDraft = ''
-      let typedOverReported = false
+      // One showing resolves once: either the user produced the tail (followed) or the
+      // draft moved off the one it was written for (typed-over). Keeping two flags let
+      // the same suggestion land in both buckets when someone deletes text and then
+      // types the tail back by hand.
+      let shownResolved = false
       let shownTail = ''
-      let followedReported = false
       // Every request gets a number, and every write has to quote it. Two keystrokes
       // and two answers used to be distinguishable only by draft text, which is the
       // same string in all the interesting races.
@@ -1437,9 +1440,8 @@ const COVERED_DEBOUNCE_MS = 1200
           streamBase = ''
           shownId = ''
           shownDraft = ''
-          typedOverReported = false
+          shownResolved = false
           shownTail = ''
-          followedReported = false
           commit(null, { phase: 'idle', kind: 'next', items: [], index: 0, error: null, itemsRequest: null })
         },
         /**
@@ -1520,8 +1522,7 @@ const COVERED_DEBOUNCE_MS = 1200
           shownDraft = typeof draft === 'string' ? draft : ''
           const full = typeof text === 'string' ? text : ''
           shownTail = shownDraft !== '' && full.startsWith(shownDraft) ? full.slice(shownDraft.length) : full
-          followedReported = false
-          typedOverReported = false
+          shownResolved = false
         },
         suggestionId: () => shownId,
         // True at most once per showing: the text moved off the draft the tail was
@@ -1529,20 +1530,22 @@ const COVERED_DEBOUNCE_MS = 1200
         // typed over. Without this bucket it counts as silence, mixed in with closed
         // windows and reloads.
         typedOver: (text) => {
-          if (typedOverReported || shownDraft === '') return false
+          if (shownResolved || shownDraft === '') return false
           const now = String(text ?? '')
+          // Still the draft, or a longer one that starts with it: the tail may still
+          // apply, so nothing is resolved yet.
           if (now.startsWith(shownDraft)) return false
-          typedOverReported = true
+          shownResolved = true
           return true
         },
         // True at most once per showing: the draft now ends with the tail that was
         // suggested, and the user got there without Tab.
         followed: (text) => {
-          if (followedReported || shownTail.trimEnd() === '') return false
+          if (shownResolved || shownTail.trimEnd() === '') return false
           const now = String(text ?? '').trimEnd()
           if (now.length <= shownDraft.trimEnd().length) return false
           const hit = now.endsWith(shownTail.trimEnd())
-          if (hit) followedReported = true
+          if (hit) shownResolved = true
           return hit
         },
       }
