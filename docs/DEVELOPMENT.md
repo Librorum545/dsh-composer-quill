@@ -298,6 +298,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
    `2` 表示同一条建议在**同一个 build** 里被裁定两次——那是客户端违背了「一次展示只裁定一次」。
    升级后出现 `across an upgrade` 是预期的，不会让退出码变红。
    `3` 表示**什么都没读到**（日志不存在，或窗口内 0 行）——那不是通过，是这台机器上没有可查的证据。
+   全新 clone、没装过插件的机器上这是正常现象；把它接进自动化时加 `--allow-empty`，会打印
+   `allowed by --allow-empty` 并以 0 结束（仍然是显式的「没查」，不是「查过没问题」）。
 5. 更新 `docs/` 与 `README.md` 的变更表。
 6. 提醒使用者**彻底退出 DSH 再打开**。
 

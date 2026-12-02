@@ -6018,6 +6018,14 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/nothing was measured — no log file at/.test(String(run.stdout ?? '')), true)
     assert.equal(runEmpty.status, 3)
     assert.equal(/nothing was measured — no rows in/.test(String(runEmpty.stdout ?? '')), true)
+    // A caller that knows this machine never ran the plugin can say so, and gets a
+    // pass that still prints why it passed.
+    const allowed = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url)), '--check', '--allow-empty'], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: join(dir, 'absent.log') },
+      encoding: 'utf8',
+    })
+    assert.equal(allowed.status, 0)
+    assert.equal(/allowed by --allow-empty/.test(String(allowed.stdout ?? '')), true)
   })
 
   check('--check says one line, and still fails on a same-build conflict', () => {

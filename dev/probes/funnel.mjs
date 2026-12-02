@@ -26,6 +26,9 @@ const days = Number(arg('days', '21'))
 // status. The full report stays the default, because a person reading it wants the
 // buckets, not one line.
 const CHECK = process.argv.includes('--check')
+// Byte-for-byte the same answer as "nothing is wrong", but for a caller where the
+// absence of a log is expected (a fresh clone, a runner that never used the plugin).
+const ALLOW_EMPTY = process.argv.includes('--allow-empty')
 const base = process.env.DSH_COMPOSER_QUILL_LOG ?? join(homedir(), '.dsh', 'composer-quill.log')
 
 // `rotateLog()` keeps exactly one backup, so those are the only two files that
@@ -55,7 +58,11 @@ if (rows.length === 0) {
     ? `no log file at ${base}`
     : `no rows in ${present.join(', ')}`
   // Synchronous write: process.exit() drops buffered pipe output.
-  writeSync(1, `funnel: nothing was measured — ${why}\nexit 3\n`)
+  if (ALLOW_EMPTY) {
+    writeSync(1, `funnel: nothing was measured — ${why} (allowed by --allow-empty)\nexit 0\n`)
+    process.exit(0)
+  }
+  writeSync(1, `funnel: nothing was measured — ${why}\nexit 3 (pass --allow-empty where that is expected)\n`)
   process.exit(3)
 }
 
