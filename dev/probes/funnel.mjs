@@ -24,8 +24,10 @@ const arg = (name, fallback = null) => {
 const days = Number(arg('days', '21'))
 const base = process.env.DSH_COMPOSER_QUILL_LOG ?? join(homedir(), '.dsh', 'composer-quill.log')
 
-const files = [base]
-for (let i = 1; i < Math.max(1, days); i += 1) files.push(`${base}.${i}`)
+// `rotateLog()` keeps exactly one backup, so those are the only two files that
+// exist. `--days` trims by timestamp below; inventing `${base}.2` here would only
+// suggest a window the Host never writes.
+const files = [base, `${base}.1`]
 
 const rows = []
 for (const file of files) {
