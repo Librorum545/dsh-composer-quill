@@ -17,7 +17,8 @@
   删掉一半草稿再自己把尾巴打回来，不会被记成两次；漏斗侧也只认第一条裁定，并把同一 id
   的第二种阶段计成冲突，不计入两个桶。冲突再按 `build` 分开：两个阶段来自不同版本的是
   「升级留下的旧行」（`across an upgrade`），同一版本出现两个阶段才是真异常（`same build`）——
-  否则升级一次就会把真冲突淹掉。
+  否则升级一次就会把真冲突淹掉。只有 `same build` 会让漏斗以退出码 2 结束——升级留下的行是预期的，
+  同一版本里两次裁定才是要查的 bug。
 - `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced` / `typed-over`），
   否则「忽略」只有一个桶。
 - 新增 `dev/probes/funnel.mjs`：读本地日志，把 `produced → accepted / followed /

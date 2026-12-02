@@ -190,7 +190,14 @@ if (conflictTotal > 0) {
   const crossSample = [...acrossBuilds].slice(0, 3).map(([id, pair]) => `${id} (${pair})`).join(', ')
   console.log('')
   console.log(`conflicting ids: ${conflictTotal} (more than one stage for one id; kept the first)`)
-  if (sameBuild.size > 0) console.log(`  same build: ${sameBuild.size}  e.g. ${sample}`)
+  if (sameBuild.size > 0) {
+    console.log(`  same build: ${sameBuild.size}  e.g. ${sample}`)
+    // Two stages from one build is not a rotation artefact: the client promised one
+    // resolution per showing. Whoever runs this decides what to do, so say it in the
+    // exit status instead of leaving it to a human reading the paragraph.
+    console.log('  → a suggestion resolved twice within one build; exit 2')
+    process.exitCode = 2
+  }
   if (acrossBuilds.size > 0) console.log(`  across an upgrade: ${acrossBuilds.size}  e.g. ${crossSample}`)
 }
 if (restoredTaken > 0) {

@@ -5960,13 +5960,16 @@ group('the suggestion id: one per showing, shared by both halves of the join')
       encoding: 'utf8',
     })
     rmSync(dir, { recursive: true, force: true })
-    assert.equal(run.status, 0)
+    // Two stages without a version cannot be told apart from a same-build conflict,
+    // and that is the case the reader has to fail on.
+    assert.equal(run.status, 2)
     const out = String(run.stdout ?? '')
     assert.equal(/produced\s+2/.test(out), true)
     assert.equal(/ignored\s+1/.test(out), true)
     assert.equal(/followed\s+0/.test(out), true)
     assert.equal(/conflicting ids: 2/.test(out), true)
     assert.equal(/same build: 1\s+e\.g\. 9\.aaa-1/.test(out), true)
+    assert.equal(/exit 2/.test(out), true)
     assert.equal(/across an upgrade: 1\s+e\.g\. 9\.bbb-2 \(0\.33\.17 → 0\.33\.18\)/.test(out), true)
   })
 
@@ -5992,6 +5995,8 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/conflicting ids: 2/.test(out), true)
     assert.equal(/across an upgrade: 2/.test(out), true)
     assert.equal(/same build/.test(out), false)
+    // An upgrade is expected, so it must not turn the run red.
+    assert.equal(run.status, 0)
   })
 
   check('the client reports that bucket with the reason the funnel groups by', () => {
