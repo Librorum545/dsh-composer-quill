@@ -101,7 +101,7 @@ for (const row of rows) {
     // reported as conflicts instead of silently inflated.
     if (entry.resolved === '') {
       entry.resolved = stage
-      entry.build = typeof row.build === 'string' ? row.build : ''
+      entry.build = typeof row.build === 'string' ? row.build.trim() : ''
       entry[stage] += 1
       if (stage === 'ignored') {
         const reason = typeof row.reason === 'string' ? row.reason : 'unknown'
@@ -110,7 +110,10 @@ for (const row of rows) {
     } else if (entry.resolved !== stage) {
       // Counted per id, not per row: a log that carries three stages for one
       // suggestion is one thing to look at, not three.
-      const build = typeof row.build === 'string' ? row.build : ''
+      const build = typeof row.build === 'string' ? row.build.trim() : ''
+      // Compared as plain strings: `0.33.9` and `0.33.10` differ, and so do
+      // `0.33.1` and `0.33.10`. Ordering is never consulted — the only order the
+      // report shows is which stage the log carried first.
       if (build !== '' && entry.build !== '' && build !== entry.build) {
         // Storage carried across an upgrade: the two stages come from two plugins,
         // so this says nothing about the current one.

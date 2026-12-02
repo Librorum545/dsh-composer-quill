@@ -5970,6 +5970,30 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/across an upgrade: 1\s+e\.g\. 9\.bbb-2 \(0\.33\.17 → 0\.33\.18\)/.test(out), true)
   })
 
+  check('two builds that only share a prefix are two builds', () => {
+    // `0.33.1` is a prefix of `0.33.10`; a comparison that leaned on that would
+    // file a real upgrade as a same-build conflict, and the report would lie.
+    const dir = mkdtempSync(join(tmpdir(), 'quill-builds-'))
+    const log = join(dir, 'composer-quill.log')
+    const rows = []
+    const push = (build, stage, id) => rows.push(JSON.stringify({ at: '2026-12-02T05:00:00.000Z', event: stage === null ? 'capture' : 'beacon', stage, id, build, path: 'main' }))
+    for (const [id, older] of [['1.a-1', '0.33.9'], ['1.b-2', '0.33.1']]) {
+      push(older, null, id)
+      push(older, 'accepted', id)
+      push('0.33.10', 'ignored', id)
+    }
+    writeFileSync(log, rows.join('\n') + '\n', 'utf8')
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url))], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: log },
+      encoding: 'utf8',
+    })
+    rmSync(dir, { recursive: true, force: true })
+    const out = String(run.stdout ?? '')
+    assert.equal(/conflicting ids: 2/.test(out), true)
+    assert.equal(/across an upgrade: 2/.test(out), true)
+    assert.equal(/same build/.test(out), false)
+  })
+
   check('the client reports that bucket with the reason the funnel groups by', () => {
     const source = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
     assert.equal(source.includes("reason: 'typed-over'"), true)
