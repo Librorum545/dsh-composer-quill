@@ -53,7 +53,7 @@ const slot = (id) => {
 }
 let orphanAccepted = 0
 let orphanIgnored = 0
-let conflicts = 0
+const conflictedIds = new Set()
 let noSuggestion = 0
 
 for (const row of rows) {
@@ -105,7 +105,9 @@ for (const row of rows) {
         entry.reasons[reason] = (entry.reasons[reason] ?? 0) + 1
       }
     } else if (entry.resolved !== stage) {
-      conflicts += 1
+      // Counted per id, not per row: a log that carries three stages for one
+      // suggestion is one thing to look at, not three.
+      conflictedIds.add(id)
     }
   }
 }
@@ -167,9 +169,11 @@ if (paths.size > 0) {
     console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
   }
 }
-if (conflicts > 0) {
+if (conflictedIds.size > 0) {
+  const sample = [...conflictedIds].slice(0, 3).join(', ')
   console.log('')
-  console.log(`conflicting rows: ${conflicts} (one id reported twice; kept the first stage)`)
+  console.log(`conflicting ids: ${conflictedIds.size} (more than one stage for one id; kept the first)`)
+  console.log(`  e.g. ${sample}`)
 }
 if (restoredTaken > 0) {
   console.log('')
