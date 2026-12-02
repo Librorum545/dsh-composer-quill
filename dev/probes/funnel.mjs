@@ -11,7 +11,7 @@
  * written before the id existed — are counted separately instead of being guessed at,
  * because `(sessionId, draftHash)` cannot tell two showings of the same draft apart.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, existsSync, statSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -45,6 +45,18 @@ for (const file of files) {
       // A half-written line at a rotation boundary: skip it, never crash the reader.
     }
   }
+}
+
+// Nothing read is not a pass. A gate that returned 0 for a missing log would be
+// green on every machine that never ran the plugin, which is worse than no gate.
+if (rows.length === 0) {
+  const present = files.filter((file) => existsSync(file))
+  const why = present.length === 0
+    ? `no log file at ${base}`
+    : `no rows in ${present.join(', ')}`
+  // Synchronous write: process.exit() drops buffered pipe output.
+  writeSync(1, `funnel: nothing was measured — ${why}\nexit 3\n`)
+  process.exit(3)
 }
 
 /** `{ id: { produced, accepted, followed, ignored, reasons } }` */

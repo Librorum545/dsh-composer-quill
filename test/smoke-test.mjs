@@ -5999,6 +5999,27 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(run.status, 0)
   })
 
+  check('a missing log is not a pass', () => {
+    // A gate that returns 0 when there is nothing to read is green on every machine
+    // that never ran the plugin — worse than having no gate at all.
+    const dir = mkdtempSync(join(tmpdir(), 'quill-nolog-'))
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url)), '--check'], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: join(dir, 'absent.log') },
+      encoding: 'utf8',
+    })
+    const empty = join(dir, 'empty.log')
+    writeFileSync(empty, '', 'utf8')
+    const runEmpty = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url)), '--check'], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: empty },
+      encoding: 'utf8',
+    })
+    rmSync(dir, { recursive: true, force: true })
+    assert.equal(run.status, 3)
+    assert.equal(/nothing was measured — no log file at/.test(String(run.stdout ?? '')), true)
+    assert.equal(runEmpty.status, 3)
+    assert.equal(/nothing was measured — no rows in/.test(String(runEmpty.stdout ?? '')), true)
+  })
+
   check('--check says one line, and still fails on a same-build conflict', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quill-check-'))
     const log = join(dir, 'composer-quill.log')
