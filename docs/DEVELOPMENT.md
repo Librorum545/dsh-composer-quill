@@ -294,6 +294,9 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 2. `npm test` 全绿（或 `node test/smoke-test.mjs`）。
 3. `npm run test:ui` 全绿（改过 `client/` 先 `npm run build:client`；改过 `dev/harness/src.js` 会由脚本重建 bundle）。
 4. 相关真机脚本跑一遍，确认没有回归。
+   同机再跑一次 `npm run check:funnel`（读取 `~/.dsh/composer-quill.log`）：退出码必须是 0。
+   `2` 表示同一条建议在**同一个 build** 里被裁定两次——那是客户端违背了「一次展示只裁定一次」。
+   升级后出现 `across an upgrade` 是预期的，不会让退出码变红。
 5. 更新 `docs/` 与 `README.md` 的变更表。
 6. 提醒使用者**彻底退出 DSH 再打开**。
 

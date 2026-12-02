@@ -22,6 +22,10 @@ const arg = (name, fallback = null) => {
 // Three weeks by default: that is what `LOG_MAX_BYTES = 8 MB` keeps, so the default
 // view is "everything the rotation still has" instead of a window that quietly misses it.
 const days = Number(arg('days', '21'))
+// `--check` prints only what a gate needs: the conflicts, and the reason for the exit
+// status. The full report stays the default, because a person reading it wants the
+// buckets, not one line.
+const CHECK = process.argv.includes('--check')
 const base = process.env.DSH_COMPOSER_QUILL_LOG ?? join(homedir(), '.dsh', 'composer-quill.log')
 
 // `rotateLog()` keeps exactly one backup, so those are the only two files that
@@ -150,6 +154,7 @@ for (const entry of byId.values()) {
   for (const [reason, count] of Object.entries(entry.reasons)) reasons[reason] = (reasons[reason] ?? 0) + count
 }
 
+if (!CHECK) {
 console.log(`log: ${files.filter((file) => existsSync(file)).join(', ') || '(none)'}`)
 console.log(`rows read: ${rows.length}`)
 console.log('')
@@ -184,6 +189,12 @@ if (paths.size > 0) {
     console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
   }
 }
+}
+
+if (CHECK) {
+  console.log(`funnel: ${rows.length} rows, ${produced} produced, ${sameBuild.size} same-build conflicts`)
+}
+
 const conflictTotal = sameBuild.size + acrossBuilds.size
 if (conflictTotal > 0) {
   const sample = [...sameBuild].slice(0, 3).join(', ')
@@ -200,20 +211,20 @@ if (conflictTotal > 0) {
   }
   if (acrossBuilds.size > 0) console.log(`  across an upgrade: ${acrossBuilds.size}  e.g. ${crossSample}`)
 }
-if (restoredTaken > 0) {
+if (!CHECK && restoredTaken > 0) {
   console.log('')
   console.log(`restored from cache: ${restoredTaken} taken (no capture row by design)`)
 }
-if (captureWithoutId > 0) {
+if (!CHECK && captureWithoutId > 0) {
   console.log('')
   console.log(`capture rows from before the id existed: ${captureWithoutId} (cannot be paired; restart DSH to get ids)`)
 }
-if (orphans.length > 0) {
+if (!CHECK && orphans.length > 0) {
   console.log('')
   console.log(`unpaired: ${orphans.length} ids taken or ignored with no capture row (capture was off, or the row rotated away)`)
   console.log(`  accepted/followed among them: ${orphanTaken}`)
 }
-if (Object.keys(reasons).length > 0) {
+if (!CHECK && Object.keys(reasons).length > 0) {
   console.log('')
   console.log('ignored by reason:')
   for (const [reason, count] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) {
@@ -221,9 +232,9 @@ if (Object.keys(reasons).length > 0) {
   }
 }
 const unlabelled = orphanAccepted + orphanIgnored
-if (unlabelled > 0) {
+if (!CHECK && unlabelled > 0) {
   console.log('')
   console.log(`rows without an id: ${unlabelled} (written before the id existed; not counted above)`)
 }
 const newest = files.map((file) => (existsSync(file) ? statSync(file).mtime : null)).filter(Boolean).sort().pop()
-if (newest !== undefined) console.log(`\nnewest file written: ${newest.toISOString()}`)
+if (!CHECK && newest !== undefined) console.log(`\nnewest file written: ${newest.toISOString()}`)

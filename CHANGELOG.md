@@ -18,7 +18,8 @@
   的第二种阶段计成冲突，不计入两个桶。冲突再按 `build` 分开：两个阶段来自不同版本的是
   「升级留下的旧行」（`across an upgrade`），同一版本出现两个阶段才是真异常（`same build`）——
   否则升级一次就会把真冲突淹掉。只有 `same build` 会让漏斗以退出码 2 结束——升级留下的行是预期的，
-  同一版本里两次裁定才是要查的 bug。
+  同一版本里两次裁定才是要查的 bug。`npm run check:funnel` 是给门禁用的安静模式（只打一行，
+  只读两个轮转文件），发版清单第 4 步要求它退出 0——CI 跑不了，因为它读的是本机日志。
 - `ignored` 的 `reason` 也进 `beacon` 行（`turn-started` / `dismissed` / `replaced` / `typed-over`），
   否则「忽略」只有一个桶。
 - 新增 `dev/probes/funnel.mjs`：读本地日志，把 `produced → accepted / followed /

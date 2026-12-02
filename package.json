@@ -85,7 +85,8 @@
     "check:version": "node dev/tools/check-version.mjs",
     "harness:build": "node dev/harness/build.mjs",
     "harness:install": "npm ci --prefix dev/harness --no-audit --no-fund",
-    "check:types": "tsc -p tsconfig.json"
+    "check:types": "tsc -p tsconfig.json",
+    "check:funnel": "node dev/probes/funnel.mjs --check"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

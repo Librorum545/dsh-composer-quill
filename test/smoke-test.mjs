@@ -5999,6 +5999,26 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(run.status, 0)
   })
 
+  check('--check says one line, and still fails on a same-build conflict', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quill-check-'))
+    const log = join(dir, 'composer-quill.log')
+    writeFileSync(log, [
+      JSON.stringify({ at: '2026-12-02T05:00:00.000Z', event: 'capture', id: '7.aaa-1', path: 'main' }),
+      JSON.stringify({ at: '2026-12-02T05:00:01.000Z', event: 'beacon', stage: 'accepted', id: '7.aaa-1' }),
+      JSON.stringify({ at: '2026-12-02T05:00:02.000Z', event: 'beacon', stage: 'ignored', reason: 'dismissed', id: '7.aaa-1' }),
+    ].join('\n') + '\n', 'utf8')
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url)), '--check'], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: log },
+      encoding: 'utf8',
+    })
+    rmSync(dir, { recursive: true, force: true })
+    const out = String(run.stdout ?? '')
+    assert.equal(run.status, 2)
+    // A gate reads one line, not the whole report.
+    assert.equal(out.split('\n').filter((line) => line.trim() !== '').length <= 4, true)
+    assert.equal(/funnel: 3 rows, 1 produced, 1 same-build conflicts/.test(out), true)
+  })
+
   check('the client reports that bucket with the reason the funnel groups by', () => {
     const source = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
     assert.equal(source.includes("reason: 'typed-over'"), true)
