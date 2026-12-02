@@ -47,12 +47,14 @@ let captureWithoutId = 0
 let restoredTaken = 0
 const slot = (id) => {
   if (!byId.has(id)) {
-    byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null, resolved: '' })
+    byId.set(id, { produced: 0, accepted: 0, followed: 0, ignored: 0, reasons: {}, path: null, resolved: '', build: '' })
   }
   return byId.get(id)
 }
 let orphanAccepted = 0
 let orphanIgnored = 0
+const sameBuild = new Set()
+const acrossBuilds = new Map()
 const conflictedIds = new Set()
 let noSuggestion = 0
 
@@ -99,6 +101,7 @@ for (const row of rows) {
     // reported as conflicts instead of silently inflated.
     if (entry.resolved === '') {
       entry.resolved = stage
+      entry.build = typeof row.build === 'string' ? row.build : ''
       entry[stage] += 1
       if (stage === 'ignored') {
         const reason = typeof row.reason === 'string' ? row.reason : 'unknown'
@@ -107,7 +110,14 @@ for (const row of rows) {
     } else if (entry.resolved !== stage) {
       // Counted per id, not per row: a log that carries three stages for one
       // suggestion is one thing to look at, not three.
-      conflictedIds.add(id)
+      const build = typeof row.build === 'string' ? row.build : ''
+      if (build !== '' && entry.build !== '' && build !== entry.build) {
+        // Storage carried across an upgrade: the two stages come from two plugins,
+        // so this says nothing about the current one.
+        acrossBuilds.set(id, `${entry.build} → ${build}`)
+      } else {
+        sameBuild.add(id)
+      }
     }
   }
 }
@@ -169,11 +179,14 @@ if (paths.size > 0) {
     console.log(`  ${key.padEnd(10)} ${String(row.produced).padStart(9)} ${String(row.accepted).padStart(9)} ${String(row.followed).padStart(9)} ${String(row.ignored).padStart(8)}  ${pct(took, row.produced)}`)
   }
 }
-if (conflictedIds.size > 0) {
-  const sample = [...conflictedIds].slice(0, 3).join(', ')
+const conflictTotal = sameBuild.size + acrossBuilds.size
+if (conflictTotal > 0) {
+  const sample = [...sameBuild].slice(0, 3).join(', ')
+  const crossSample = [...acrossBuilds].slice(0, 3).map(([id, pair]) => `${id} (${pair})`).join(', ')
   console.log('')
-  console.log(`conflicting ids: ${conflictedIds.size} (more than one stage for one id; kept the first)`)
-  console.log(`  e.g. ${sample}`)
+  console.log(`conflicting ids: ${conflictTotal} (more than one stage for one id; kept the first)`)
+  if (sameBuild.size > 0) console.log(`  same build: ${sameBuild.size}  e.g. ${sample}`)
+  if (acrossBuilds.size > 0) console.log(`  across an upgrade: ${acrossBuilds.size}  e.g. ${crossSample}`)
 }
 if (restoredTaken > 0) {
   console.log('')

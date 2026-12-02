@@ -5950,7 +5950,10 @@ group('the suggestion id: one per showing, shared by both halves of the join')
       JSON.stringify({ at: '2026-12-02T05:00:02.000Z', event: 'beacon', stage: 'followed', id: '9.aaa-1' }),
       // A third stage for the same id must still be one conflict, not two.
       JSON.stringify({ at: '2026-12-02T05:00:02.500Z', event: 'beacon', stage: 'accepted', id: '9.aaa-1' }),
+      JSON.stringify({ at: '2026-12-02T05:00:02.600Z', event: 'beacon', stage: 'ignored', reason: 'dismissed', id: '9.aaa-1', build: '0.33.18' }),
       JSON.stringify({ at: '2026-12-02T05:00:03.000Z', event: 'capture', id: '9.bbb-2', path: 'main' }),
+      JSON.stringify({ at: '2026-12-02T05:00:03.100Z', event: 'beacon', stage: 'accepted', id: '9.bbb-2', build: '0.33.17' }),
+      JSON.stringify({ at: '2026-12-02T05:00:03.200Z', event: 'beacon', stage: 'ignored', reason: 'typed-over', id: '9.bbb-2', build: '0.33.18' }),
     ].join('\n') + '\n', 'utf8')
     const run = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url))], {
       env: { ...process.env, DSH_COMPOSER_QUILL_LOG: log },
@@ -5962,8 +5965,9 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/produced\s+2/.test(out), true)
     assert.equal(/ignored\s+1/.test(out), true)
     assert.equal(/followed\s+0/.test(out), true)
-    assert.equal(/conflicting ids: 1/.test(out), true)
-    assert.equal(/e\.g\. 9\.aaa-1/.test(out), true)
+    assert.equal(/conflicting ids: 2/.test(out), true)
+    assert.equal(/same build: 1\s+e\.g\. 9\.aaa-1/.test(out), true)
+    assert.equal(/across an upgrade: 1\s+e\.g\. 9\.bbb-2 \(0\.33\.17 → 0\.33\.18\)/.test(out), true)
   })
 
   check('the client reports that bucket with the reason the funnel groups by', () => {
