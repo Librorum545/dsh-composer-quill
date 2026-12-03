@@ -6048,6 +6048,34 @@ group('the suggestion id: one per showing, shared by both halves of the join')
     assert.equal(/funnel: 3 rows, 1 produced, 1 same-build conflicts/.test(out), true)
   })
 
+  check('allow-empty excuses an absent log, never a same-build conflict', () => {
+    // The flag answers one question only: "may there be no log here?". A finding must
+    // still fail, or the opt-out becomes a way to silence the thing it exists to catch.
+    const dir = mkdtempSync(join(tmpdir(), 'quill-allow-'))
+    const same = join(dir, 'same.log')
+    writeFileSync(same, [
+      JSON.stringify({ at: '2026-12-03T05:00:00.000Z', event: 'capture', id: '5.c-1', path: 'main', build: '0.33.18' }),
+      JSON.stringify({ at: '2026-12-03T05:00:01.000Z', event: 'beacon', stage: 'accepted', id: '5.c-1', build: '0.33.18' }),
+      JSON.stringify({ at: '2026-12-03T05:00:02.000Z', event: 'beacon', stage: 'ignored', reason: 'dismissed', id: '5.c-1', build: '0.33.18' }),
+    ].join('\n') + '\n', 'utf8')
+    const cross = join(dir, 'cross.log')
+    writeFileSync(cross, [
+      JSON.stringify({ at: '2026-12-03T05:00:00.000Z', event: 'capture', id: '5.d-1', path: 'main', build: '0.33.17' }),
+      JSON.stringify({ at: '2026-12-03T05:00:01.000Z', event: 'beacon', stage: 'accepted', id: '5.d-1', build: '0.33.17' }),
+      JSON.stringify({ at: '2026-12-03T05:00:02.000Z', event: 'beacon', stage: 'ignored', reason: 'dismissed', id: '5.d-1', build: '0.33.18' }),
+    ].join('\n') + '\n', 'utf8')
+    const run = (log) => spawnSync(process.execPath, [fileURLToPath(new URL('../dev/probes/funnel.mjs', import.meta.url)), '--check', '--allow-empty'], {
+      env: { ...process.env, DSH_COMPOSER_QUILL_LOG: log },
+      encoding: 'utf8',
+    })
+    const sameRun = run(same)
+    const crossRun = run(cross)
+    rmSync(dir, { recursive: true, force: true })
+    assert.equal(sameRun.status, 2)
+    assert.equal(/exit 2/.test(String(sameRun.stdout ?? '')), true)
+    assert.equal(crossRun.status, 0)
+  })
+
   check('the client reports that bucket with the reason the funnel groups by', () => {
     const source = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
     assert.equal(source.includes("reason: 'typed-over'"), true)

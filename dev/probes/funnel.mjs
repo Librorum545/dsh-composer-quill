@@ -26,8 +26,8 @@ const days = Number(arg('days', '21'))
 // status. The full report stays the default, because a person reading it wants the
 // buckets, not one line.
 const CHECK = process.argv.includes('--check')
-// Byte-for-byte the same answer as "nothing is wrong", but for a caller where the
-// absence of a log is expected (a fresh clone, a runner that never used the plugin).
+// Answers exactly one question: may there be no log here? It never softens a
+// finding — a same-build conflict still exits 2 with this flag on.
 const ALLOW_EMPTY = process.argv.includes('--allow-empty')
 const base = process.env.DSH_COMPOSER_QUILL_LOG ?? join(homedir(), '.dsh', 'composer-quill.log')
 
