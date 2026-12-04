@@ -320,6 +320,12 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 4. **渲染期副作用**：任何 `fetch`/上报都要放 effect，否则并发渲染会重复发送。
 5. **不要把共享工作绑在单个请求的 AbortSignal 上**：浏览器每次按键都会 abort 上一个流。
 6. **`final` 是权威值**：客户端显示必须以它为准，不能用增量拼出来的文本。
+7. **MSYS 会改写「看起来像 POSIX 路径」的参数**：`--out /tmp/x` 到 python 手里是 `C:\Users\…\Temp\x`，
+   而 `/c/Users/…` 会被 node 读成 `C:\c\Users\…`。写命令时用 `C:/Users/…`，或 `MSYS2_ARG_CONV_EXCL='*'`。
+   同一条规则也会改写 **grep 的模式串**：`git grep '[/]tmp[/]'` 这种加括号的写法可避开，
+   否则搜的是被改写后的字符串（曾经因此得到一次假阴性）。
+8. **`${var%%:*}` 这类按冒号切分的写法在 Windows 上会从盘符处截断**：`C:/Users/x` → `C`。
+   仓库里没有 shell 脚本，所以这条只影响临时命令；要切分就用变量分开存，别切路径。
 
 ## 可访问性
 
