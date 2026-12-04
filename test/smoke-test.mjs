@@ -14,7 +14,7 @@ process.env.DSH_COMPOSER_QUILL_NO_CACHE = '1'
 process.env.DSH_COMPOSER_QUILL_STATE_DIR = mkdtempSync(join(tmpdir(), 'quill-state-'))
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { homedir, tmpdir as tmpdirOf } from 'node:os'
 import { tmpdir } from 'node:os'
@@ -6227,6 +6227,59 @@ group('client: the id rides along, and an ignored suggestion is visible in the l
       const gated = block.includes('live.capture === true') || block.includes('latest.current.capture === true')
       assert.equal(gated, true, 'and only when capture is on')
     }
+  })
+}
+
+group('the style tools notice what they claim to notice')
+
+{
+  const { findUnspacedComments } = await import('../dev/tools/lint-comments.mjs')
+
+  check('the comment rule points only at a block comment that follows an argument', () => {
+    const bad = ['f(a, {', '  value,', '  /* why */', '  name,', '})', ''].join('\n')
+    // One line above the comment and nothing else: the finding is at line 3.
+    assert.deepEqual(findUnspacedComments(bad), [{ line: 3 }])
+    // A blank line above it is the shape the rule asks for.
+    const good = ['f(a, {', '  value,', '', '  /* why */', '  name,', '})', ''].join('\n')
+    assert.deepEqual(findUnspacedComments(good), [])
+    // Inline (`f(a, /* x */ b)`) and JSDoc (`/** ... */`) are outside the rule.
+    assert.deepEqual(findUnspacedComments('f(a, /* inline */ b)\n'), [])
+    assert.deepEqual(findUnspacedComments('f(a,\n/** doc */\n  b)\n'), [])
+    // Punctuation inside a string must not fake an argument list.
+    assert.deepEqual(findUnspacedComments('const s = "f(a,"\n/* plain comment */\nfunction q() {}\n'), [])
+  })
+}
+
+{
+  const tool = fileURLToPath(new URL('../dev/tools/check-scratch.mjs', import.meta.url))
+  const runOn = (files) => {
+    const dir = mkdtempSync(join(tmpdir(), 'quill-scratch-'))
+    for (const [name, body] of Object.entries(files)) {
+      const target = join(dir, name)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, body, 'utf8')
+    }
+    const run = spawnSync(process.execPath, [tool, `--dir=${dir}`], { encoding: 'utf8' })
+    rmSync(dir, { recursive: true, force: true })
+    return { status: run.status, out: `${run.stdout ?? ''}${run.stderr ?? ''}` }
+  }
+
+  check('scratch scripts belong in dev/probes, and they have to parse', () => {
+    // Clean: one scratch file, in the right place, that parses.
+    const clean = runOn({ 'dev/probes/_ok.mjs': 'const a = 1\n' })
+    assert.equal(clean.status, 0, clean.out)
+    assert.equal(clean.out.includes('1 checked, 0 strays, 0 broken'), true, clean.out)
+
+    // Syntax error: the point of the second half of the rule.
+    const broken = runOn({ 'dev/probes/_bad.mjs': 'const a = (\n' })
+    assert.equal(broken.status, 1, broken.out)
+    assert.equal(broken.out.includes('does not parse: dev/probes/_bad.mjs'), true, broken.out)
+
+    // A scratch file anywhere else is invisible to the next reader and one
+    // `git add -A` away from being committed by accident.
+    const stray = runOn({ '_stray.mjs': 'const a = 1\n' })
+    assert.equal(stray.status, 1, stray.out)
+    assert.equal(stray.out.includes('scratch script outside dev/probes/: _stray.mjs'), true, stray.out)
   })
 }
 

@@ -86,7 +86,9 @@
     "harness:build": "node dev/harness/build.mjs",
     "harness:install": "npm ci --prefix dev/harness --no-audit --no-fund",
     "check:types": "tsc -p tsconfig.json",
-    "check:funnel": "node dev/probes/funnel.mjs --check"
+    "check:funnel": "node dev/probes/funnel.mjs --check",
+    "check:comments": "node dev/tools/lint-comments.mjs",
+    "check:scratch": "node dev/tools/check-scratch.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

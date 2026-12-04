@@ -295,6 +295,11 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 3. `npm run test:ui` 全绿（改过 `client/` 先 `npm run build:client`；改过 `dev/harness/src.js` 会由脚本重建 bundle）。
 4. 相关真机脚本跑一遍，确认没有回归。
    同机再跑一次 `npm run check:funnel`（读取 `~/.dsh/composer-quill.log`）：退出码必须是 0。
+
+   提交前还过两条风格检查，都在 CI 里跑：
+
+   - `npm run check:comments` —— 落在调用实参位置的块注释，上方必须空一行（`dev/tools/lint-comments.mjs`，只判形状不判措辞，JSDoc 与行内注释不在规则内）；
+   - `npm run check:scratch` —— 临时脚本一律放 `dev/probes/`、文件名以 `_` 开头（`.gitignore` 已挡），并且要能过语法检查（`node --check` / `compile()` / `bash -n`）。
    `2` 表示同一条建议在**同一个 build** 里被裁定两次——那是客户端违背了「一次展示只裁定一次」。
    升级后出现 `across an upgrade` 是预期的，不会让退出码变红。
    `3` 表示**什么都没读到**（日志不存在，或窗口内 0 行）——那不是通过，是这台机器上没有可查的证据。

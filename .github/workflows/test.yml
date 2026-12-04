@@ -53,6 +53,13 @@ jobs:
         run: npm run check:client
       - name: Types
         run: npm run check:types
+      # Two style rules that used to live in review comments: a block comment inside
+      # an argument list gets a blank line above it, and throwaway scripts live in
+      # dev/probes (they are the ones nobody re-reads).
+      - name: Comment spacing
+        run: npm run check:comments
+      - name: Scratch scripts are in their lane and parse
+        run: npm run check:scratch
       # The suite runs without DSH and without a browser: host helpers, the client
       # factory, route auth and the streaming frame order are all stubbed.
       - name: Unit tests
