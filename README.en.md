@@ -119,9 +119,9 @@ Details in [Architecture](docs/ARCHITECTURE.md) and [Protocol](docs/PROTOCOL.md)
 
 ## Tests
 
-317 unit checks and 90 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
+318 unit checks and 90 browser scenarios, both in CI. The scenarios cover the real rhythms: fast typing, pausing for a suggestion, cancelling, switching Sessions, long-text layout.
 ```bash
-npm test                          # 317 offline unit checks (including client.js freshness)
+npm test                          # 318 offline unit checks (including client.js freshness)
 npm run test:ui                   # 90 browser scenarios (bundled simulator)
 npm test -- --filter=transcript   # run one behaviour
 npm test -- --list                # list every case

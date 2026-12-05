@@ -4338,6 +4338,12 @@ const COVERED_DEBOUNCE_MS = 1200
             if (live.capture === true && typeof report === 'function' && typeof live.sessionId === 'string' && live.sessionId !== '') {
               report('accepted', { sessionId: live.sessionId, id: ghost.suggestionId(), draftHash: draftHash(live.draft), path })
             }
+            // Acceptance is a product metric, not a capture record: it is reported on
+            // every accept, capture or not, because a rate you can only see with capture
+            // switched on is a rate nobody measures (issue #18 follow-up).
+            if (typeof report === 'function' && typeof live.sessionId === 'string' && live.sessionId !== '') {
+              report('adopted', { sessionId: live.sessionId, id: ghost.suggestionId(), path })
+            }
           }
           sendDock({ type: 'undismissed' })
           // Clear the "already asked" marker instead of claiming the applied draft was

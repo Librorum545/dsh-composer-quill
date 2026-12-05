@@ -959,12 +959,24 @@ check('an accept clears the "already asked" mark so the new draft gets asked', (
   // see it without a browser, and the behaviour is covered by S75.
   const idx = dock.indexOf('const afterInsert = (applied, path) => {')
   assert.ok(idx > 0, 'afterInsert not found')
-  const body = dock.slice(idx, idx + 2600)
+  const body = dock.slice(idx, idx + 3400)
   // The ask is deferred, not dropped: the draft an accept produced is parked until the
   // undo chip closes, because the chip has one slot and "补写中…" would take it.
   assert.equal(body.includes('pendingRecompute.current = applied'), true, 'accept must park the applied draft')
   assert.equal(dock.includes('if (waiting !== null && waiting === latest.current.draft'), true, 'the parked draft must be asked about')
   assert.equal(dock.includes("request('compose', waiting, false, 0)"), true, 'the parked draft must reach the Host')
+})
+
+check('every accept is reported, whether or not capture is on', () => {
+  // Acceptance is the metric the panel shows; it must not hide behind the capture
+  // switch, or the rate reads zero for everyone who never turned capture on.
+  const dockSource = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+  const idx = dockSource.indexOf("report('adopted'")
+  assert.ok(idx > 0, 'accept must report adopted')
+  const before = dockSource.slice(Math.max(0, idx - 320), idx)
+  assert.equal(before.includes('live.capture'), false, 'the adopted beacon must not be gated on capture')
+  assert.equal(before.includes("typeof report === 'function'"), true, 'the adopted beacon needs report')
+  assert.equal(before.includes("typeof live.sessionId === 'string'"), true, 'the adopted beacon needs a session')
 })
 
 check('a Tab that inserts nothing is reported, not silently swallowed', () => {
