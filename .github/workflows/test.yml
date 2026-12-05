@@ -31,6 +31,10 @@ jobs:
         node: ['20', '22']
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The suite checks that commits cited in docs are real; a shallow clone
+          # would make every older one look missing.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -70,6 +74,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The suite checks that commits cited in docs are real; a shallow clone
+          # would make every older one look missing.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

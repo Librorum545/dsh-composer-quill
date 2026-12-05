@@ -6775,11 +6775,19 @@ group('the snapshot pages still point at things that exist')
 
   check('every commit the regression page cites is in this history', () => {
     assert.equal(commits.length >= 1, true, `commits found: ${commits.length}`)
+    const root = fileURLToPath(new URL('..', import.meta.url))
     const inRepo = existsSync(new URL('../.git', import.meta.url)) || existsSync(new URL('../.git/HEAD', import.meta.url))
     if (!inRepo) return // a published tarball has no history to check against
+    // A shallow clone only carries the tip; every older commit would look dead.
+    try {
+      const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: root, encoding: 'utf8' }).trim()
+      if (shallow === 'true') return
+    } catch {
+      return // no usable git here either
+    }
     const gone = commits.filter((sha) => {
       try {
-        execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'ignore' })
+        execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: root, stdio: 'ignore' })
         return false
       } catch {
         return true
