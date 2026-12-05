@@ -92,15 +92,20 @@
 
 ### 4.2 phase 转换
 
+一行只写一个去处：否则「同一事件两种结果」没法机械核对。
+
 | 从 | 事件 | 到 |
 | --- | --- | --- |
 | 任意 | `streamStart` / `begin` | `loading`（保留旧 items） |
-| `loading` | 首个 `delta` | `ready` |
-| `loading` | `done` 且 items 非空 | `ready` |
-| `loading` | `done` 且 items 为空 / `reason:'unchanged'` | `empty` |
-| `loading` | `error` 帧 / 请求异常 | `error` |
+| `loading` | 首个 `delta`（`streamDelta`） | `ready` |
+| `loading` | `done` 且 items 非空（`streamFinal` / `streamDone` / `settle`） | `ready` |
+| `loading` | `done` 且 items 为空（`streamDone` / `settle`） | `empty` |
+| `loading` | `done` 且 `reason:'unchanged'`（`streamDone`） | `empty` |
+| `loading` | `error` 帧（`streamFail`） | `error` |
+| `loading` | 请求异常（`fail`） | `error` |
 | `loading` | `cancel()` | `idle` |
-| 任意 | `clear()` / `hydrate()` | `idle` / `ready` |
+| 任意 | `clear()` | `idle` |
+| 任意，`loading` 除外 | `hydrate()`（有旧结果且当前无结果） | `ready` |
 
 ### 4.3 store API
 

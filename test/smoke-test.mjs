@@ -6517,6 +6517,206 @@ check('the gate table points at the lines that actually gate', () => {
   assert.deepEqual(undocumented, [], `gates the code uses but the table omits: ${undocumented.join(', ')}`)
 })
 
+group('the transition table is the state machine')
+
+{
+  const doc = readFileSync(new URL('../docs/ARCHITECTURE.md', import.meta.url), 'utf8')
+  const table = /\| 从 \| 事件 \| 到 \|([\s\S]*?)\n\n/.exec(doc)?.[1] ?? ''
+  const rows = [...table.matchAll(/^\| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)]
+    .filter((match) => !/^-+$/.test(match[1].trim()))
+    .map((match) => ({
+      from: match[1].trim(),
+      event: match[2].trim(),
+      // The cell may carry an aside — `loading`（保留旧 items）. Keep the state name.
+      to: (/^`?([a-z]+)`?/.exec(match[3].trim()) ?? [])[1] ?? '',
+    }))
+  const storeSource = readFileSync(new URL('../client/store.js', import.meta.url), 'utf8')
+
+  const request = (draft = '把这段日志按时间顺序') => ({
+    sessionId: 's-phase', kind: 'compose', draft, attachmentKey: '', epoch: 1,
+  })
+
+  /** Seed the store into the phase the row names, using only its own methods. */
+  const JSON_EVENTS = /(settle|`fail`|begin)/
+  const seed = (ghost, from, req, event) => {
+    const start = JSON_EVENTS.test(event) ? () => ghost.begin(req, 'compose') : () => ghost.streamStart(req, 'compose')
+    void start
+    if (from === 'loading') {
+      return JSON_EVENTS.test(event) ? ghost.begin(req, 'compose') : ghost.streamStart(req, 'compose')
+    }
+    if (from === 'ready') {
+      ghost.streamStart(req, 'compose')
+      ghost.streamFinal('把这段日志按时间顺序排一下', 'append', req)
+      return
+    }
+    if (from === 'empty') {
+      ghost.streamStart(req, 'compose')
+      ghost.streamDone(null, req)
+      return
+    }
+    if (from === 'error') {
+      ghost.streamStart(req, 'compose')
+      ghost.streamFail('boom', req)
+    }
+  }
+
+  // The only hand-written part: the event cell names the method(s) it stands for.
+  const drive = (ghost, event, req, active = null) => {
+    if (event.includes('streamStart')) return ghost.streamStart(req, 'compose')
+    if (event.includes('begin')) return ghost.begin(req, 'compose')
+    if (event.includes('streamDelta')) return ghost.streamDelta('排一下', req)
+    if (event.includes('`streamDone` / `settle`') && event.includes('items 非空')) {
+      ghost.streamFinal('把这段日志按时间顺序排一下', 'append', req)
+      return ghost.streamDone(null, req)
+    }
+    if (event.includes('`streamDone` / `settle`')) return ghost.streamDone(null, req)
+    if (event.includes('unchanged')) return ghost.streamDone({ reason: 'unchanged' }, req)
+    if (event.includes('streamFail')) return ghost.streamFail('boom', req)
+    if (event.includes('`fail`')) return ghost.fail(req, active, 'compose', 'boom')
+    if (event.includes('cancel()')) return ghost.cancel()
+    if (event.includes('clear()')) return ghost.clear()
+    if (event.includes('hydrate()')) return ghost.hydrate(req, 'compose', ['把这段日志按时间顺序排一下'])
+    throw new Error(`no driver for the event cell: ${event}`)
+  }
+
+  const PHASES = ['idle', 'loading', 'ready', 'empty', 'error']
+
+  check('every row in the transition table really lands where it says', () => {
+    assert.equal(rows.length >= 8, true, `rows found: ${rows.length}`)
+    const failures = []
+    for (const row of rows) {
+      const excluded = /^任意，`([a-z]+)` 除外$/.exec(row.from)?.[1]
+      const froms = row.from === '任意'
+        ? PHASES
+        : excluded !== undefined
+          ? PHASES.filter((phase) => phase !== excluded)
+          : [row.from.replace(/`/g, '')]
+      for (const from of froms) {
+        const ghost = moduleExports.__test.createGhostStore()
+        const req = request()
+        const active = seed(ghost, from, req, row.event) ?? null
+        drive(ghost, row.event, req, active)
+        const got = ghost.getSnapshot().phase
+        if (got !== row.to) failures.push(`${from} + ${row.event} → ${got}, table says ${row.to}`)
+      }
+    }
+    assert.deepEqual(failures, [])
+  })
+
+  check('the states the store writes are exactly the states the table names', () => {
+    const written = new Set()
+    for (const match of storeSource.matchAll(/phase: '([a-z]+)'/g)) written.add(match[1])
+    // A ternary only counts when it is the value of a phase property; `kind` and
+    // `mode` use the same shape and would add `next`/`compose`/`append`/`full`.
+    for (const match of storeSource.matchAll(/phase: [^,\n]*?\? '([a-z]+)' : '([a-z]+)'/g)) {
+      written.add(match[1])
+      written.add(match[2])
+    }
+    written.add('idle') // the initial snapshot
+    const named = new Set(rows.map((row) => row.to))
+    const undocumented = [...written].filter((state) => !named.has(state))
+    assert.deepEqual(undocumented, [], `states the store writes that no row reaches: ${undocumented.join(', ')}`)
+    const phantom = [...named].filter((state) => !written.has(state) && state !== 'idle')
+    assert.deepEqual(phantom, [], `states the table reaches that the store never writes: ${phantom.join(', ')}`)
+  })
+
+  check('every method that writes a phase is named in a row, and no other is', () => {
+    // The store object's own methods start at eight spaces; nested helpers inside
+    // them start deeper, so they cannot be mistaken for members.
+    const braceBody = (from) => {
+      let depth = 0
+      let index = storeSource.indexOf('{', from)
+      for (; index < storeSource.length; index += 1) {
+        if (storeSource[index] === '{') depth += 1
+        else if (storeSource[index] === '}') {
+          depth -= 1
+          if (depth === 0) return storeSource.slice(from, index + 1)
+        }
+      }
+      return storeSource.slice(from)
+    }
+    const starts = [...storeSource.matchAll(/^        ([a-zA-Z]+): \(/gm)]
+    const bodies = starts.map((match, index) => {
+      // A one-line arrow (`streamDropped: () => droppedFrames`) has no body braces;
+      // slicing by braces would swallow the next dozen members.
+      const nextStart = index + 1 < starts.length ? starts[index + 1].index : storeSource.length
+      return { name: match[1], body: storeSource.slice(match.index, Math.min(braceBody(match.index).length + match.index, nextStart)) }
+    })
+    const writers = bodies.filter((entry) => /\bphase: /.test(entry.body)).map((entry) => entry.name).sort()
+    // The event cell names methods in backticks: `streamStart`, `streamDone`, `cancel()`.
+    const named = [...new Set(rows.flatMap((row) => [...row.event.matchAll(/`([a-zA-Z]+)(?:\(\))?`/g)].map((m) => m[1])))].sort()
+    const unnamed = writers.filter((name) => !named.includes(name))
+    assert.deepEqual(unnamed, [], `methods that write a phase but appear in no row: ${unnamed.join(', ')}`)
+    const quiet = bodies.filter((entry) => !/\bphase: /.test(entry.body)).map((entry) => entry.name)
+    const wrong = quiet.filter((name) => named.includes(name))
+    assert.deepEqual(wrong, [], `rows name methods that never write a phase: ${wrong.join(', ')}`)
+  })
+}
+
+group('the learning table is the sample recorder')
+
+{
+  const doc = readFileSync(new URL('../docs/ARCHITECTURE.md', import.meta.url), 'utf8')
+  const table = /\| 动作 \| 判定 \|([\s\S]*?)\n\n/.exec(doc)?.[1] ?? ''
+  const rows = [...table.matchAll(/^\| ([^|]+) \| ([^|]+) \|$/gm)]
+    .map((match) => ({ action: match[1].trim(), verdict: match[2].trim() }))
+    .filter((row) => row.action !== '动作' && !/^-+$/.test(row.action))
+  const configSource = readFileSync(new URL('../client/config.js', import.meta.url), 'utf8')
+  const callSites = [
+    ['client/dock.js', 'ignored'], ['client/dock.js', 'accepted'], ['client/hooks.js', 'ignored'],
+  ]
+
+  check('the learning table names every place a sample is recorded', () => {
+    assert.equal(rows.length >= 3, true, `rows found: ${rows.length}`)
+    for (const file of ['client/dock.js', 'client/hooks.js']) {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+      const sites = (source.match(/recordOutcome\(/g) ?? []).length
+      void sites
+    }
+    const total = ['client/dock.js', 'client/hooks.js']
+      .map((file) => (readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/recordOutcome\(/g) ?? []).length)
+      .reduce((sum, count) => sum + count, 0)
+    assert.equal(total, rows.length, `recorder call sites: ${total}, rows: ${rows.length}`)
+    // Every row has to say which way it counts.
+    const positive = rows.filter((row) => /采纳/.test(row.verdict)).length
+    const negative = rows.filter((row) => /忽略/.test(row.verdict)).length
+    assert.equal(positive >= 1 && negative >= 1, true, 'the table must name both directions')
+    assert.equal(positive + negative, rows.length, 'every row is either accepted or ignored')
+  })
+
+  check('a sample moves the counters in the direction the table states', () => {
+    {
+      const saved = window.localStorage.getItem('dsh.composer-quill.learning')
+      window.localStorage.removeItem('dsh.composer-quill.learning')
+      const features = moduleExports.__test.featuresOf({ text: '把这段日志按时间顺序排一下', draft: '把这段日志' })
+      assert.equal(moduleExports.__test.learningSummary().shown, 0)
+      moduleExports.__test.recordOutcome(features, true)
+      const afterAccept = moduleExports.__test.learningSummary()
+      assert.equal(afterAccept.shown, 1, 'an accepted sample counts as one resolved showing')
+      assert.equal(afterAccept.accepted, 1)
+      moduleExports.__test.recordOutcome(features, false)
+      const afterIgnore = moduleExports.__test.learningSummary()
+      // shown counts "a showing that was resolved", not "a suggestion that was painted":
+      // moving it to paint time would deflate every rate without any test noticing.
+      assert.equal(afterIgnore.shown, 2, 'an ignored sample counts too')
+      assert.equal(afterIgnore.accepted, 1, 'but it is not an acceptance')
+      if (saved === null) window.localStorage.removeItem('dsh.composer-quill.learning')
+      else window.localStorage.setItem('dsh.composer-quill.learning', saved)
+    }
+  })
+
+  check('the counters only move through recordOutcome', () => {
+    const writers = [...configSource.matchAll(/entry\.(shown|accepted) \+=/g)].map((match) => match[1])
+    assert.deepEqual([...new Set(writers)].sort(), ['accepted', 'shown'])
+    // Both increments live in one function: a second writer would let a paint or a
+    // dismissal count itself without going through the table's actions.
+    const body = /function recordOutcome\([\s\S]*?\n    \}/.exec(configSource)?.[0] ?? ''
+    assert.equal((body.match(/entry\.shown \+=/g) ?? []).length, 1)
+    assert.equal((body.match(/entry\.accepted \+=/g) ?? []).length, 1)
+    void callSites
+  })
+}
+
 // ---- documentation counts -------------------------------------------------
 // README and DEVELOPMENT state how many checks and scenarios exist. Those four
 // numbers were maintained by hand and three of them had already drifted (272
