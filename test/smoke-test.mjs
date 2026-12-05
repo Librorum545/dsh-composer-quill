@@ -4610,6 +4610,37 @@ group('host: stream telemetry')
     })
   })
 
+  await checkAsync('the field list for stream-end is the list of fields it writes', () => withTempState(async (dir) => {
+  const page = readFileSync(new URL('../docs/DEVELOPMENT.md', import.meta.url), 'utf8')
+  const row = /\| `stream` \/ `stream-end` \|([^\n]*)$/m.exec(page)?.[1] ?? ''
+  assert.equal(row !== '', true, 'the stream-end row moved')
+  const documented = new Set([...row.matchAll(/`([A-Za-z][A-Za-z0-9]*)`/g)].map((match) => match[1]))
+
+  // Produce the row in a temp state directory: the check must not depend on whatever
+  // happens to be in the developer's own log.
+  await composeStream(
+    mkCtx(function* () { yield '先看这一条' }),
+    { sessionId: 's-fields', draft: '把这段日志按时间顺序' },
+    mkRes(),
+    new AbortController().signal,
+  )
+  const rows = (await readTrace(dir, 'stream-end')).filter((row_) => row_.event === 'stream-end')
+  assert.equal(rows.length >= 1, true, 'no stream-end row to read')
+  const written = new Set(Object.keys(rows[0]).filter((key) => key !== 'event' && key !== 'at'))
+
+  // Names in the row that are values, not fields: the status enum and the path enum.
+  // Names in the row that are not fields of this line: the status and path enums,
+  // and the two SSE frame names the sentence about short drafts mentions.
+  const values = new Set([
+    'painted', 'silent', 'cached', 'unchanged', 'cancelled', 'error',
+    'short', 'main', 'sentence', 'final', 'delta',
+  ])
+  const missing = [...written].filter((key) => !documented.has(key))
+  assert.deepEqual(missing, [], `fields written but not named: ${missing.join(', ')}`)
+  const phantom = [...documented].filter((name) => !written.has(name) && !values.has(name))
+  assert.deepEqual(phantom, [], `fields named but never written: ${phantom.join(', ')}`)
+}))
+
   await checkAsync('a stream that thinks before it speaks counts the thinking', async () => {
     await withTempState(async (dir) => {
       await composeStream(
