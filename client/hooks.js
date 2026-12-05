@@ -400,7 +400,7 @@
      * arrows cycle, Ctrl+Shift+Space asks by hand. IME composition suppresses all of it.
      */
     function useComposerKeys(input) {
-      const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
+      const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock, report } = input
       const keys = input.keys ?? DEFAULT_KEYS
       const acceptKey = keys.accept ?? DEFAULT_KEYS.accept
       const dismissKey = keys.dismiss ?? DEFAULT_KEYS.dismiss
@@ -484,14 +484,25 @@
           }
           return
         }
-        if (!visible) return
         if (eventMatchesHotkey(event, acceptKey)) {
-          if (acceptRef.current(true)) {
+          // A Tab with nothing on screen is the browser's Tab: the focus moves and the
+          // plugin did nothing. Recorded because "I pressed Tab and nothing happened"
+          // is otherwise invisible in the logs (issue #12), and the count is what tells
+          // us whether capture-on-accept is worth its cost.
+          if (!visible) {
+            report('tab-empty', { sessionId: latest.current.sessionId ?? undefined, phase: ghost.snapshot?.()?.phase ?? null })
+            return
+          }
+          const took = acceptRef.current(true)
+          if (took) {
             event.preventDefault()
             event.stopPropagation()
+          } else {
+            report('tab-empty', { sessionId: latest.current.sessionId ?? undefined, phase: ghost.snapshot?.()?.phase ?? null })
           }
           return
         }
+        if (!visible) return
         if (nextActive && items.length > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           event.preventDefault()
           event.stopPropagation()

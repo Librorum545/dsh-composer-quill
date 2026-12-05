@@ -318,6 +318,55 @@ def main() -> int:
             bool(base3_tail) and accepted == wanted,
             f"旧尾巴={base3_tail[:12]!r} 采纳后={accepted!r} 期望={wanted!r}",
         )
+        # ---- S75 采纳之后会为新的草稿再问一次（issue #12）
+        # 采纳之后 chip 会空着，直到用户再打一个字。问题单要的形态是：插入不受影响，
+        # 但插入之后立刻把「现在的草稿」再问一次，答案作为新的候选出现在 chip 上；
+        # 这次请求不挡按键，也不会自己插字。
+        h("setComposeMode('echo')")
+        h("setComposeTiming({first: 0, step: 20})")
+        reset("")
+        base5 = "把这次的结论也补上"
+        h(f"typeLive({json.dumps(base5)}, {{delay: 40}})")
+        page.wait_for_timeout(1200)
+        tail5 = (h("snapshot()")["text"] or {}).get("text", "")
+        asked_before = len([c for c in h("calls") if c.get("mode") == "compose"])
+        h("accept()")
+        # 撤销入口占着 chip 的 8 秒：这段时间里不该有新请求（否则 chip 变成「补写中…」），
+        # 窗口一过才为现在的草稿再问一次。
+        page.wait_for_timeout(600)
+        quiet = len([c for c in h("calls") if c.get("mode") == "compose"]) - asked_before
+        page.wait_for_timeout(8200)
+        accepted5 = h("draft()")
+        later = [c for c in h("calls") if c.get("mode") == "compose"][asked_before:]
+        hits = [c for c in later if c.get("draft") == accepted5]
+        record(
+            "S75 采纳之后会为新的草稿再问一次",
+            bool(tail5) and accepted5 == base5 + tail5 and quiet == 0 and len(hits) >= 1,
+            f"采纳后={accepted5!r} 撤销窗口内请求={quiet} 之后={[c.get('draft') for c in later]!r}",
+        )
+
+        # ---- S76 没有建议时按 Tab 不插字，但要被记下来（issue #12）
+        # 「按了 Tab 什么也没发生」在日志里是看不见的：浏览器把焦点移走，插件一句话
+        # 都没有。这条把一个被 Esc 关掉建议之后的 Tab 记成 tab-empty，并确认草稿没变。
+        h("setComposeMode('echo')")
+        h("setComposeTiming({first: 0, step: 20})")
+        reset("")
+        base6 = "先把这一版发出去"
+        h(f"typeLive({json.dumps(base6)}, {{delay: 40}})")
+        page.wait_for_timeout(1000)
+        h("pressFocused({key: 'Escape'})")
+        page.wait_for_timeout(300)
+        tabs_before = len([c for c in h("calls") if c.get("event") == "tab-empty"])
+        draft_before = h("draft()")
+        h("pressFocused({key: 'Tab'})")
+        page.wait_for_timeout(400)
+        tabs_after = [c for c in h("calls") if c.get("event") == "tab-empty"][tabs_before:]
+        record(
+            "S76 没有建议时按 Tab 不插字，并记一条 tab-empty",
+            h("draft()") == draft_before and len(tabs_after) >= 1,
+            f"草稿={h('draft()')!r} 记录={len(tabs_after)}",
+        )
+
         # ---- S51d 工具条文案和灰字必须是同一截
         # 灰字在绘制时裁剪，工具条只能在渲染时裁剪。按键之后宿主状态可能还慢一拍，
         # 那一拍里两边会指向不同的尾巴；所以按键本身要能把这一行重新渲染出来。
@@ -1948,7 +1997,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 88
+EXPECTED_SCENARIOS = 90
 
 
 if __name__ == "__main__":

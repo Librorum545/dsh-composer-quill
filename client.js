@@ -3309,7 +3309,7 @@ const COVERED_DEBOUNCE_MS = 1200
      * arrows cycle, Ctrl+Shift+Space asks by hand. IME composition suppresses all of it.
      */
     function useComposerKeys(input) {
-      const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock } = input
+      const { visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef, composing, latest, lastRequested, request, sendDock, report } = input
       const keys = input.keys ?? DEFAULT_KEYS
       const acceptKey = keys.accept ?? DEFAULT_KEYS.accept
       const dismissKey = keys.dismiss ?? DEFAULT_KEYS.dismiss
@@ -3393,14 +3393,25 @@ const COVERED_DEBOUNCE_MS = 1200
           }
           return
         }
-        if (!visible) return
         if (eventMatchesHotkey(event, acceptKey)) {
-          if (acceptRef.current(true)) {
+          // A Tab with nothing on screen is the browser's Tab: the focus moves and the
+          // plugin did nothing. Recorded because "I pressed Tab and nothing happened"
+          // is otherwise invisible in the logs (issue #12), and the count is what tells
+          // us whether capture-on-accept is worth its cost.
+          if (!visible) {
+            report('tab-empty', { sessionId: latest.current.sessionId ?? undefined, phase: ghost.snapshot?.()?.phase ?? null })
+            return
+          }
+          const took = acceptRef.current(true)
+          if (took) {
             event.preventDefault()
             event.stopPropagation()
+          } else {
+            report('tab-empty', { sessionId: latest.current.sessionId ?? undefined, phase: ghost.snapshot?.()?.phase ?? null })
           }
           return
         }
+        if (!visible) return
         if (nextActive && items.length > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           event.preventDefault()
           event.stopPropagation()
@@ -4066,6 +4077,9 @@ const COVERED_DEBOUNCE_MS = 1200
       const composing = React.useRef(false)
       const beaconSent = React.useRef(false)
       const lastRequested = React.useRef(null)
+      // The draft an accept produced, waiting for the undo chip to close before it is
+      // asked about (issue #12). Cleared as soon as the composer holds something else.
+      const pendingRecompute = React.useRef(null)
       const retriedFor = React.useRef(null)
       const { booking: dockBooking, send: sendDock } = useDockBooking()
       const latest = React.useRef({})
@@ -4326,9 +4340,18 @@ const COVERED_DEBOUNCE_MS = 1200
             }
           }
           sendDock({ type: 'undismissed' })
-          // Remember the draft the accept produced, so the safety net does not
-          // immediately re-ask for the text that was just applied.
+          // Clear the "already asked" marker instead of claiming the applied draft was
+          // asked. It was not: the Host answered the draft *before* the insert, so
+          // asking about the text now in the composer is a new question — and the chip
+          // would otherwise stay empty until the next keystroke (issue #12). The
+          // request is fire-and-forget: the keystroke has already been consumed, and a
+          // late answer only becomes a candidate on the chip, never an insertion.
+          // Claim the applied draft so the typing effect does not fire while the undo
+          // chip is up: the chip has one slot, and a request would put "补写中…" there
+          // (issue #12). The question is asked when the window closes — see the undo
+          // timer, which clears this mark and asks for the draft that was applied.
           lastRequested.current = requestSignature(applied, latest.current.attachmentKey)
+          pendingRecompute.current = applied
           ghost.clear(live.sessionId ?? undefined)
           ghostLayer.clear()
           // Keep what it took to get here: the chip offers undo for a few seconds, and the
@@ -4401,7 +4424,18 @@ const COVERED_DEBOUNCE_MS = 1200
             setUndoOffer(null)
             return undefined
           }
-          const timer = setTimeout(() => setUndoOffer(null), 8000)
+          const timer = setTimeout(() => {
+            setUndoOffer(null)
+            // The undo window is over and the composer still holds what the accept
+            // produced: ask about it now, so the chip comes back with a candidate
+            // instead of staying empty until the next keystroke (issue #12).
+            const waiting = pendingRecompute.current
+            pendingRecompute.current = null
+            if (waiting !== null && waiting === latest.current.draft && latest.current.composeEnabled !== false) {
+              lastRequested.current = null
+              request('compose', waiting, false, 0)
+            }
+          }, 8000)
           return () => clearTimeout(timer)
         }, [undoOffer, sessionId, draft, attachmentKey])
 
@@ -4475,7 +4509,7 @@ const COVERED_DEBOUNCE_MS = 1200
 
       useComposerKeys({
         visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef,
-        composing, latest, lastRequested, request, sendDock,
+        composing, latest, lastRequested, request, sendDock, report,
         keys: settings.keys ?? DEFAULT_KEYS,
       })
 

@@ -64,6 +64,9 @@
       const composing = React.useRef(false)
       const beaconSent = React.useRef(false)
       const lastRequested = React.useRef(null)
+      // The draft an accept produced, waiting for the undo chip to close before it is
+      // asked about (issue #12). Cleared as soon as the composer holds something else.
+      const pendingRecompute = React.useRef(null)
       const retriedFor = React.useRef(null)
       const { booking: dockBooking, send: sendDock } = useDockBooking()
       const latest = React.useRef({})
@@ -324,9 +327,18 @@
             }
           }
           sendDock({ type: 'undismissed' })
-          // Remember the draft the accept produced, so the safety net does not
-          // immediately re-ask for the text that was just applied.
+          // Clear the "already asked" marker instead of claiming the applied draft was
+          // asked. It was not: the Host answered the draft *before* the insert, so
+          // asking about the text now in the composer is a new question — and the chip
+          // would otherwise stay empty until the next keystroke (issue #12). The
+          // request is fire-and-forget: the keystroke has already been consumed, and a
+          // late answer only becomes a candidate on the chip, never an insertion.
+          // Claim the applied draft so the typing effect does not fire while the undo
+          // chip is up: the chip has one slot, and a request would put "补写中…" there
+          // (issue #12). The question is asked when the window closes — see the undo
+          // timer, which clears this mark and asks for the draft that was applied.
           lastRequested.current = requestSignature(applied, latest.current.attachmentKey)
+          pendingRecompute.current = applied
           ghost.clear(live.sessionId ?? undefined)
           ghostLayer.clear()
           // Keep what it took to get here: the chip offers undo for a few seconds, and the
@@ -399,7 +411,18 @@
             setUndoOffer(null)
             return undefined
           }
-          const timer = setTimeout(() => setUndoOffer(null), 8000)
+          const timer = setTimeout(() => {
+            setUndoOffer(null)
+            // The undo window is over and the composer still holds what the accept
+            // produced: ask about it now, so the chip comes back with a candidate
+            // instead of staying empty until the next keystroke (issue #12).
+            const waiting = pendingRecompute.current
+            pendingRecompute.current = null
+            if (waiting !== null && waiting === latest.current.draft && latest.current.composeEnabled !== false) {
+              lastRequested.current = null
+              request('compose', waiting, false, 0)
+            }
+          }, 8000)
           return () => clearTimeout(timer)
         }, [undoOffer, sessionId, draft, attachmentKey])
 
@@ -473,7 +496,7 @@
 
       useComposerKeys({
         visible, nextActive, items, ghost, ghostLayer, dismissAll, acceptRef,
-        composing, latest, lastRequested, request, sendDock,
+        composing, latest, lastRequested, request, sendDock, report,
         keys: settings.keys ?? DEFAULT_KEYS,
       })
 

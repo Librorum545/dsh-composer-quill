@@ -950,6 +950,32 @@ check('a line that sounds like the assistant is not preferred any more', () => {
   assert.equal(ranked[0], '我把日志贴出来看一下', JSON.stringify(ranked))
 })
 
+check('an accept clears the "already asked" mark so the new draft gets asked', () => {
+  const dock = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+  // Issue #12: the chip used to stay empty after a Tab until the next keystroke,
+  // because accept() claimed the applied draft had already been answered. It had
+  // not — the Host answered the draft *before* the insert. Clearing the mark is
+  // what lets the typing effect ask again; a source assertion is the only way to
+  // see it without a browser, and the behaviour is covered by S75.
+  const idx = dock.indexOf('const afterInsert = (applied, path) => {')
+  assert.ok(idx > 0, 'afterInsert not found')
+  const body = dock.slice(idx, idx + 2600)
+  // The ask is deferred, not dropped: the draft an accept produced is parked until the
+  // undo chip closes, because the chip has one slot and "补写中…" would take it.
+  assert.equal(body.includes('pendingRecompute.current = applied'), true, 'accept must park the applied draft')
+  assert.equal(dock.includes('if (waiting !== null && waiting === latest.current.draft'), true, 'the parked draft must be asked about')
+  assert.equal(dock.includes("request('compose', waiting, false, 0)"), true, 'the parked draft must reach the Host')
+})
+
+check('a Tab that inserts nothing is reported, not silently swallowed', () => {
+  const hooks = readFileSync(new URL('../client/hooks.js', import.meta.url), 'utf8')
+  // Two ways to end up with nothing: no suggestion on screen, and a suggestion the
+  // accept path refuses. Both used to look identical to "the user never pressed Tab".
+  const hits = hooks.match(/report\('tab-empty'/g) ?? []
+  assert.equal(hits.length, 2, `expected two tab-empty reports, found ${hits.length}`)
+  assert.equal(hooks.includes('phase: ghost.snapshot?.()?.phase ?? null'), true, 'the record should carry the phase')
+})
+
 check('a Chinese greeting is recognised as one', () => {
   const { GREETING_RE } = host.__test
   // `\b` after 好的 never fires (JS counts only ASCII as word characters), so the
