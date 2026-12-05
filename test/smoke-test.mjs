@@ -6298,11 +6298,11 @@ if (filterArg === undefined) {
   const highestLabel = labels.length === 0 ? Number.NaN : Math.max(...labels)
 
   const claims = [
-    ['README.md', '单测 (\\d+) 项', passed],
-    ['README.md', '(\\d+) 项离线单测', passed],
-    ['README.en.md', '(\\d+) unit checks', passed],
-    ['README.en.md', '(\\d+) offline unit checks', passed],
-    ['docs/DEVELOPMENT.md', '(\\d+) 条用例', passed],
+    ['README.md', '单测 (\\d+) 项', passed + failed],
+    ['README.md', '(\\d+) 项离线单测', passed + failed],
+    ['README.en.md', '(\\d+) unit checks', passed + failed],
+    ['README.en.md', '(\\d+) offline unit checks', passed + failed],
+    ['docs/DEVELOPMENT.md', '(\\d+) 条用例', passed + failed],
     ['README.md', '浏览器场景 (\\d+) 项', scenarios],
     ['README.en.md', '(\\d+) browser scenarios', scenarios],
     ['docs/DEVELOPMENT.md', '(\\d+) 条场景', scenarios],
@@ -6378,6 +6378,86 @@ if (filterArg === undefined) {
     failures.push('the documentation facts')
     console.log('documentation facts:')
     for (const line of drift) console.log(`  ${line}`)
+  }
+}
+
+// ---- documentation contracts ----------------------------------------------
+// Numbers and constants have their own block above. This one covers the two
+// interfaces a reader actually types: npm scripts and probe flags. A documented
+// flag that the script never parses is worse than no documentation — the command
+// runs, silently does the default thing, and the output looks like evidence.
+if (filterArg === undefined) {
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const scripts = Object.keys(JSON.parse(readDoc('package.json')).scripts ?? {})
+  const config = readDoc('client/config.js')
+  const configBody = /const DEFAULT_CONFIG = Object\.freeze\(\{([\s\S]*?)\n    \}\)/.exec(config)?.[1] ?? ''
+  const configKeys = [...configBody.matchAll(/^\s{4,}([a-zA-Z_][\w]*):/gm)].map((match) => match[1])
+
+  const docs = ['README.md', 'README.en.md', ...readdirSync(new URL('../docs/', import.meta.url))
+    .filter((entry) => entry.endsWith('.md'))
+    .map((entry) => `docs/${entry}`)]
+
+  const drift = []
+  let checkedFlags = 0
+
+  // 1. Every `npm run x` a reader is told to type must exist.
+  for (const name of docs) {
+    for (const match of readDoc(name).matchAll(/npm run ([\w:-]+)/g)) {
+      // `npm run x` in prose is a placeholder, not an instruction.
+      if (match[1] === 'x') continue
+      if (!scripts.includes(match[1])) drift.push(`${name}: npm run ${match[1]} is not a script`)
+    }
+  }
+
+  // 2. Every `--flag` written next to a probe path must be parsed by that probe.
+  for (const name of docs) {
+    for (const line of readDoc(name).split('\n')) {
+      const paths = [...line.matchAll(/(dev\/[a-zA-Z0-9_./-]+\.(?:mjs|py))/g)].map((match) => match[1])
+      if (paths.length === 0) continue
+      const flags = [...line.matchAll(/--([a-z][a-z0-9-]*)/g)].map((match) => match[1])
+      if (flags.length === 0) continue
+      checkedFlags += flags.length
+      for (const path of paths) {
+        const target = new URL(`../${path}`, import.meta.url)
+        if (!existsSync(target)) {
+          drift.push(`${name}: ${path} does not exist`)
+          continue
+        }
+        const source = readFileSync(target, 'utf8')
+        for (const flag of flags) {
+          const parsed = source.includes(`'${flag}'`) || source.includes(`"${flag}"`) || source.includes(`'--${flag}'`) || source.includes(`"--${flag}"`)
+          if (!parsed) drift.push(`${name}: ${path} never reads --${flag}`)
+        }
+      }
+    }
+  }
+
+  // 3. A settings write that names a key the config does not have is a no-op.
+  for (const file of readdirSync(new URL('../client/', import.meta.url)).filter((entry) => entry.endsWith('.js'))) {
+    const source = readDoc(`client/${file}`)
+    for (const match of source.matchAll(/config\.set\(\{\s*([a-zA-Z_][\w]*):/g)) {
+      if (!configKeys.includes(match[1])) drift.push(`client/${file}: config.set names ${match[1]}, which DEFAULT_CONFIG does not have`)
+    }
+  }
+
+  // 4. A setting with no control is invisible: it can only be changed by hand.
+  const dock = readDoc('client/dock.js')
+  for (const key of configKeys) {
+    if (key === 'keys') {
+      if (!dock.includes('set({ keys')) drift.push('client/dock.js: the key chords have no control')
+      continue
+    }
+    if (!new RegExp(`config\\.set\\(\\{\\s*${key}\\b`).test(dock)) drift.push(`client/dock.js: ${key} has no control`)
+  }
+
+  if (drift.length > 0) {
+    failed += 1
+    failures.push('the documentation contracts')
+    console.log('documentation contracts:')
+    for (const line of drift) console.log(`  ${line}`)
+  } else {
+    // A checker that silently matches nothing is a green light wired to nothing.
+    console.log(`contracts: ${scripts.length} scripts, ${checkedFlags} flags, ${configKeys.length} settings, 0 drift`)
   }
 }
 

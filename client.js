@@ -1557,7 +1557,7 @@ const COVERED_DEBOUNCE_MS = 1200
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
       mode: 'auto',        // 'auto' | 'manual'
-    language: 'auto',    // 'auto' (follow the system) | 'zh' | 'en'
+      language: 'auto',  // 'auto' (follow the system) | 'zh' | 'en'
       debounceMs: COMPOSE_DEBOUNCE_MS,
       timeoutMs: 20000,
       modelRoute: null,   // { provider, model } or null: follow the session
