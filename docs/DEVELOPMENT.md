@@ -239,6 +239,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `compose-rejected` | 一次 `REWRITE:` 被解析闸门挡下：`reason` 目前只有 `rewrite-restates-draft`，另带 `kind`（`marks` / `swap` / `clause`）与 `similarity`。它和「模型没话说」（`stream-end` 的 `status: unchanged`）是两件事，混在一起就无法判断该改提示词还是改闸门 |
 | `first-delta` | 首字到达，拆成 `queueMs`（请求进来到调模型）与 `modelMs`（调模型到首字）；`late: true` 表示这条请求早已收尾，首字属于仍在跑的模型调用，不能计入等待 |
 | `result` | 非流式（下一句）结果 |
+| `usage-ledger-kept` | 用量账本更新时盘上那份更新，顺手把内存里的记录合并进盘（否则刚记的几次调用会被下一次读盘覆盖） |
+| `usage-store-reset` | 用量被清零，带清零前后条数与磁盘回写是否成功 |
 | `cancelled` | 请求被取消（客户端断开或新请求顶替） |
 | `compose-abandoned` | 最后一个等待者走了，模型调用被停掉，不再为一个没人接收的答案计费 |
 | `error` / `compose-stream-error` | 失败（含状态码与被遮蔽前的消息） |
@@ -247,6 +249,27 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `suppressed`（客户端上报） | 连续忽略后压住了一条整段改写 |
 | `cache-restored` | 启动时从磁盘恢复了多少条缓存 |
 | `cache-...` / `client-row` | 缓存与客户端包探测 |
+| `accepted`（客户端上报） | 用户按 Tab 采纳了一条建议，带建议 `id` |
+| `ignored`（客户端上报） | 建议被忽略，带 `id` 与 `reason`（`turn-started` / `dismissed` / `replaced` / `typed-over`） |
+| `apply-unsupported`（客户端上报） | 宿主没有提供插件要用的 slot 服务（版本不匹配），插件自报停用 |
+| `beacon-error` | 处理 `/beacon` 时抛错，带错误文本与路径 |
+| `budget-eaten-by-thinking` | 输出预算被思考吃光（`maxTokens` 用尽仍无正文） |
+| `answer-cut-by-budget` | 回答被输出预算截断，带模型与当时的 `maxTokens`，随后会翻倍重试一次 |
+| `reasoning-off-rejected` | 模型不接受 `off`，回退到默认强度并记下拒绝文本 |
+| `client-row-probe-failed` | 读取客户端包里的 `build` 行失败（只影响日志里的版本号） |
+| `compose-failed`（客户端上报） | compose 流在中途失败，带草稿长度与错误类别 |
+| `compose-shared` | JSON 路径复用了正在飞的那条 compose 请求 |
+| `dock-decision`（客户端上报） | 每次判定变化的摘要（切换、水合、去重各自为何） |
+| `history-cancelled` | 历史读取被取消（会话已切换） |
+| `module`（客户端上报） | 插件被加载时的页面路径，用于区分「没加载」与「加载了但没挂载」 |
+| `next-topped-up` | 下一句候选补满到目标条数 |
+| `paint-skip`（客户端上报） | 有建议但没有可绘制的会话（`no-composer`） |
+| `retrigger`（客户端上报） | 同一次停顿里又触发了一次请求 |
+| `retrigger-skipped`（客户端上报） | 重新触发被条件挡下 |
+| `stream-late` | 短路径的回包晚于请求收尾，标成 `late` 不计入等待 |
+| `usage-call` | 一次模型调用的用量、成本与峰值/空闲档 |
+| `usage-restored` | 启动时从磁盘恢复账本，带条数 |
+| `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |
 
 **附件探针（要花真钱，不进 CI）**：`dev/probes/probe-attachments-live.mjs` 走插件自己的 `composeStream`，把真实图片与文件存进真实附件库，再打到真实模型上。它证明的是单测证明不了的那半步——图片块真的到了模型眼前：同一句草稿「这个截图里的数字是」，带图时补出 `7342`，不带图时只能写出「具体数值」；文件里的仓编号 `KX-7731` 只在带着文件时出现，不带文件时模型会编一个 `C-2024-0871`；读不出正文的二进制文件，模型会回「只能看到附件名称和大小」而不是编内容。跑法：`node dev/probes/probe-attachments-live.mjs`（需要 `~/.dsh/.credentials.yaml` 里的 `sk-…`，DSH 包不在默认位置时用 `DSH_PACKAGES` 指路）。两条正向臂各带一次重试：单条建议偶发地「hedge」过一次（四跑里见过一次文件臂失败），但反向臂只打一发——不带附件时那个值必须一直不出现，重试反而是放水。
 

@@ -6494,9 +6494,24 @@ if (filterArg === undefined) {
   }
   const frameNames = new Set([...hostText.matchAll(/send\('([a-z]+)'/g)].map((match) => match[1]))
   const frameTable = /\| 帧 \| 载荷 \| 语义 \|([\s\S]*?)\n\n/.exec(protocol)?.[1] ?? ''
-  for (const match of frameTable.matchAll(/^\| `([a-z]+)`/gm)) {
-    const name = match[1]
+  const documentedFrames = new Set([...frameTable.matchAll(/^\| `([a-z]+)`/gm)].map((match) => match[1]))
+  for (const name of documentedFrames) {
     if (!frameNames.has(name)) drift.push(`docs/PROTOCOL.md: frame ${name} is documented, the host never sends it`)
+  }
+  // And the other way: a frame the host sends but the table forgets is invisible
+  // to whoever reads the protocol to parse the stream.
+  for (const name of frameNames) {
+    // Named anywhere on the page counts: `done` and `error` are explained in
+    // prose below the table rather than as rows of it.
+    if (!protocol.includes(`\`${name}\``)) drift.push(`docs/PROTOCOL.md: the host sends ${name}, the page never names it`)
+  }
+  const documentedEvents = new Set([...eventTable.matchAll(/^\| `([a-z][a-z-]*)`/gm)].map((match) => match[1]))
+  for (const name of traceNames) {
+    // The log is documented across two pages: DEVELOPMENT has the event table,
+    // PROTOCOL has the fields inside the lines. A name in either counts.
+    const pages = ['README.md', 'README.en.md', ...readdirSync(new URL('../docs/', import.meta.url)).filter((entry) => entry.endsWith('.md')).map((entry) => `docs/${entry}`)]
+    const named = documentedEvents.has(name) || pages.some((file) => readDoc(file).includes(`\`${name}\``))
+    if (!named) drift.push(`docs/DEVELOPMENT.md: the code writes ${name}, no page names it`)
   }
   if (drift.length > 0) {
     failed += 1
