@@ -110,6 +110,7 @@
 | `begin/settle/fail` | JSON 路径（带 AbortSignal 校验） |
 | `hydrate` | 用 localStorage 里的旧结果直接渲染（不发请求） |
 | `clear/cancel/cycle` | 清理、中止、next 候选切换 |
+| `streamDropped` | 统计被丢弃的帧数（帧的请求号已不是屏幕上那条），供 `dock-state` 上报 |
 
 ## 5. 三层缓存与失效
 

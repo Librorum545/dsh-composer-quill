@@ -6283,6 +6283,83 @@ group('the style tools notice what they claim to notice')
   })
 }
 
+group('the pages that describe the wire and the store')
+
+{
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const hostText = readDoc('index.js')
+
+  check('every store method the architecture page names exists, and every stream method has a row', () => {
+    const store = moduleExports.__test.createGhostStore()
+    const table = /\| 方法 \| 用途 \|([\s\S]*?)\n\n/.exec(readDoc('docs/ARCHITECTURE.md'))?.[1] ?? ''
+    const named = [...table.matchAll(/^\| `([^`]+)`/gm)].flatMap((match) => match[1].split('/'))
+    assert.equal(named.length >= 10, true, `named ${named.length}`)
+    const missing = named.filter((name) => typeof store[name] !== 'function')
+    assert.deepEqual(missing, [], `documented but missing: ${missing.join(', ')}`)
+    // The other direction, limited to the stream family: a new stream* method with no
+    // row is invisible to whoever reads the page to find out how a frame is applied.
+    const streams = Object.keys(store).filter((key) => key.startsWith('stream') && typeof store[key] === 'function')
+    const undocumented = streams.filter((key) => !named.includes(key))
+    assert.deepEqual(undocumented, [], `stream methods with no row: ${undocumented.join(', ')}`)
+  })
+
+  check('the protocol page names the headers and the conditions the host checks', () => {
+    const tokenHeader = /const TOKEN_HEADER = '([^']+)'/.exec(hostText)?.[1]
+    const clientHeader = /const CLIENT_HEADER = '([^']+)'/.exec(hostText)?.[1]
+    const page = readDoc('docs/PROTOCOL.md')
+    assert.equal(page.includes(tokenHeader), true, `the page never names ${tokenHeader}`)
+    assert.equal(page.includes(clientHeader), true, `the page never names ${clientHeader}`)
+    // The token reaches the page through a global; both the page and the client name it.
+    assert.equal(readDoc('client/prelude.js').includes('__DSH_COMPOSER_QUILL_TOKEN__'), true)
+    assert.equal(page.includes('__DSH_COMPOSER_QUILL_TOKEN__'), true)
+
+    const body = /function authorized\(req, token\) \{([\s\S]*?)\n\}/.exec(hostText)?.[1] ?? ''
+    for (const condition of ["'same-origin'", "'navigate'", "'application/json'", 'isLoopbackPeer', 'isLoopbackHost']) {
+      assert.equal(body.includes(condition), true, `authorized() no longer checks ${condition}`)
+    }
+
+    // The second row says the same-origin proof covers /predict and /beacon but not
+    // /history: exactly three routes are token-only.
+    const tokenOnly = [...hostText.matchAll(/preflight\(req, res, token, \{ tokenOnly: true, label: '([a-z]+)' \}\)/g)]
+      .map((match) => match[1])
+    assert.deepEqual(tokenOnly.sort(), ['history', 'models', 'usage'])
+  })
+
+  check('the 200 rows in the protocol page are the ones the host answers', () => {
+    const page = readDoc('docs/PROTOCOL.md')
+    const max = Number(/const MAX_CANDIDATES = (\d+)/.exec(hostText)?.[1])
+    const chars = Number(/const MAX_CANDIDATE_CHARS = (\d+)/.exec(hostText)?.[1])
+    assert.equal(page.includes(`最多 ${max} 条`), true, `the page should say 最多 ${max} 条`)
+    assert.equal(page.includes(`≤${chars} 字符`), true, `the page should say ≤${chars} 字符`)
+    for (const reason of ['empty-thread', 'skipped']) {
+      assert.equal(page.includes(reason), true, `reason ${reason} is not documented`)
+      assert.equal(hostText.includes(`'${reason}'`), true, `reason ${reason} is not produced`)
+    }
+  })
+
+  check('every status code the host can return is documented, and none is invented', () => {
+    // Every shape a status can take: a thrown http error, a direct response, a stored
+    // code, and the two fallbacks that read the provider's own status.
+    const patterns = [
+      /httpError\([^)]*?,\s*(\d{3})\)/g,
+      /respond\(res,\s*(\d{3})/g,
+      /res\.statusCode = (\d{3})/g,
+      /statusCode: (\d{3})/g,
+      /\?\s*error\.statusCode\s*:\s*(\d{3})/g,
+    ]
+    const used = new Set()
+    for (const pattern of patterns) for (const match of hostText.matchAll(pattern)) used.add(match[1])
+    const table = /\| 码 \| 含义 \| 客户端处理 \|([\s\S]*?)\n\n/.exec(readDoc('docs/PROTOCOL.md'))?.[1] ?? ''
+    // One row can list two codes (`500 / 504`), so read the whole first cell.
+    const documented = new Set([...table.matchAll(/^\| ([^|]+)/gm)]
+      .flatMap((match) => [...match[1].matchAll(/(\d{3})/g)].map((code) => code[1])))
+    const undocumented = [...used].filter((code) => !documented.has(code)).sort()
+    assert.deepEqual(undocumented, [], `codes the host returns but the table omits: ${undocumented.join(', ')}`)
+    const invented = [...documented].filter((code) => !used.has(code)).sort()
+    assert.deepEqual(invented, [], `codes the table promises but the host never returns: ${invented.join(', ')}`)
+  })
+}
+
 // ---- documentation counts -------------------------------------------------
 // README and DEVELOPMENT state how many checks and scenarios exist. Those four
 // numbers were maintained by hand and three of them had already drifted (272
