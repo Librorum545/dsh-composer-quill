@@ -1440,6 +1440,25 @@ def main() -> int:
             f"重置后={(after or '')[:80]!r}",
         )
 
+        # ---- S77 用量面板按会话显示采纳率（账本里的 sessions，不是日志）
+        rows = page.evaluate(
+            """() => Array.from(document.querySelectorAll('[data-composer-quill="usage-session"]')).map((n) => n.textContent)"""
+        )
+        unknown_row = page.evaluate(
+            """() => { const n = document.querySelector('[data-composer-quill="usage-session-unknown"]'); return n ? n.textContent : null }"""
+        )
+        record(
+            "S77 用量面板按会话列出采纳率",
+            len(rows) == 2
+            and "2/5" in rows[0]
+            and "40%" in rows[0]
+            and "1/4" in rows[1]
+            and "25%" in rows[1]
+            and unknown_row is not None
+            and "1" in unknown_row,
+            f"会话行={rows} unknown={unknown_row!r}",
+        )
+
         # ---- S46 设置里选的模型会随请求发给宿主（issue #4）
         page.evaluate("() => window.__harness.setSession('s46')")
         page.wait_for_timeout(200)
@@ -1997,7 +2016,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 90
+EXPECTED_SCENARIOS = 91
 
 
 if __name__ == "__main__":

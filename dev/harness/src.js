@@ -43,6 +43,13 @@ window.fetch = async (url, init) => {
       session: { ...zero, calls: 3, input: 2400, output: 150, costMicro: 900 },
       byMode: {},
       byModel: {},
+      // Per-session adoption as the Host reports it: newest first, five is plenty for a
+      // panel, and one accept arrived without a session so the unknown line has a value.
+      sessions: [
+        { sessionId: 'session-aaaabbbb-cccc-dddd-eeee-ffff00001111', calls: 5, adopted: 2, lastAt: 1 },
+        { sessionId: 'session-11112222-3333-4444-5555-666677778888', calls: 4, adopted: 1, lastAt: 0 },
+      ],
+      adoptedUnknown: 1,
       retentionDays: 30,
       price: { asOf: '2026-11-23', currency: 'USD' },
     }
@@ -208,6 +215,8 @@ const labels = {
   'usage.today': '今天',
   'usage.session': '本会话',
   'usage.lifetime': '累计',
+  'usage.sessions': '最近会话（采纳/调用）',
+  'usage.adoptedUnknown': '没有会话 id 的采纳：',
   'usage.uncosted': '未计价',
   'usage.price': '按价目',
   'usage.holidayNote': '节假日按工作日计价',

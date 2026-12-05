@@ -1,5 +1,22 @@
 ### 未发布
 
+#### 用量面板按会话看采纳率
+
+采纳现在记在账本里，不只记在日志里：每个会话一行 `{ calls, adopted, lastAt }`，`/usage` 按 `lastAt` 返回前 20 行，面板在「今天/本会话/累计」下面列最近五个会话的 `采纳/调用 · 百分比`，并把没有会话 id 的采纳单独列一行。
+
+四处刻意的取舍：
+
+- **不抬 `version`**：`loadUsage()` 见到版本不符就把整份账本当坏文件丢掉，抬版本等于让所有人已有的 `lifetime` 归零。`sessions` 是可选字段，老文件读成空、首次写入自动补上，回滚也不会崩。
+- **不在 flush 里删**：裁剪只在读取时过滤（30 天窗口 + 20 行上限），文件里先留着，跑一轮再看要不要真删。
+- **空 `sessionId` 不进任何会话**：只累加 `adoptedUnknown`，否则一个不知道属于谁的采纳会替某个真实会话刷高采纳率。
+- **不要求 `adopted ≤ calls`**：采纳可以来自 `next`/历史候选，而 `calls` 只数 compose 家族；硬套这个不变式会把真实数据判成脏数据。
+
+现实约束：升级前发生的采纳补不回来（账本从来没有这个信息），面板这段只代表「自升级起」。
+
+检查：`a call and an accept land on the session that produced them`、`the session list keeps the retention window and the newest rows only`、`merging two ledgers adds sessions instead of replacing them`、`every accept is reported, whether or not capture is on`；场景 `S77`（夹具给两行会话，面板显示 `2/5 · 40%`、`1/4 · 25%` 与 unknown 行）。
+
+### 未发布
+
 #### 采纳之后，chip 会再问一次（issue #12）
 
 以前按 Tab 之后 chip 就空了，要等用户再打一个字才有新建议。现在采纳会把「刚采纳出的那段文本」记下来，等撤销入口关掉（8 秒）之后再为它问一次；答案作为候选回到 chip，用户再按一次 Tab 才插入。

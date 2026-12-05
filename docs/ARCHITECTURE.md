@@ -221,6 +221,7 @@
 - **鉴权**：`/predict`、`/beacon` 接受 per-boot token，或「自定义头 + `sec-fetch-site: same-origin`」（自定义头会强制 CORS 预检，挡住跨源页面与 DNS rebinding）；`/history` 只认 token。
 - **密钥遮蔽**：拼进 prompt 的 transcript **和草稿**都会把 13 类形状替换成 `[redacted …]`（私钥、云厂商与平台令牌、JWT、`Bearer`、带密码的连接串、`password=` 式赋值、`Authorization` / `Cookie` 头、长 base64 块）；改写结果若带回标记则整体拒绝。十三类之外的秘密不会被识别——这是尽力而为，不是保证。
 - **内容会离开本机**：最近两轮对话、风格摘要与草稿会发给你配置的模型路由（通常云端）；插件没有自己的服务器，也不上报，但不控制那家模型服务如何保存这些内容。
+- **账本里的会话**：除了 `lifetime`/`days`/`byModel`，账本还有一段 `sessions`——每个会话一行 `{ calls, adopted, lastAt }`，`adopted` 只从带 `sessionId` 的 `adopted` beacon 累加，没有会话 id 的采纳单独记进 `adoptedUnknown`（不折进任何一个真实会话）。`/usage` 返回按 `lastAt` 降序的前 20 行，宿主内部最多保留 120 行、只按读取时的 30 天窗口过滤——**不删文件里的行**。升级前发生的采纳补不回来（账本此前没有这个信息），所以这一段只描述「自升级起」。
 - **本地落盘**：日志、账本、缓存都在同一个状态目录（`DSH_PROFILE_DIR` → `DSH_HOME` → `~/.dsh`，可用 `DSH_COMPOSER_QUILL_STATE_DIR` 覆盖），包含用户自己的文本；缓存里的建议正文是明文，删除 `composer-quill-cache.json` 即可清空。旧的裸 home 目录不再写入，只在账本迁移时读取。
 - **错误外泄**：5xx 只回通用文案，细节仅进本地日志。
 

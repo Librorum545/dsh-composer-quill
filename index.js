@@ -1938,6 +1938,17 @@ const inflight = new Map()
 // ({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens })
 // that this plugin used to drop on the floor, so nothing was ever measured.
 const USAGE_RETENTION_DAYS = 30
+
+// How many sessions the panel can look back on. Kept in the ledger so the answer
+// survives a restart; the panel only ever shows a handful, the rest is history for
+// whoever reads the file.
+const SESSION_CAPACITY = 120
+// The response carries less than the file: a panel that lists five sessions does not
+// need a hundred and twenty of them on every /usage call.
+const SESSION_PAYLOAD_LIMIT = 20
+// Same clamp the trace uses: a hostile or broken session id must not become a key of
+// unbounded length.
+const SESSION_ID_MAX = 64
 const USAGE_VERSION = 1
 
 /** USD per 1M tokens. Peak/off-peak pairs; isPeak() below decides which applies. */
@@ -1991,7 +2002,19 @@ function emptyUsage() {
 }
 
 function emptyLedger() {
-  return { version: USAGE_VERSION, lifetime: emptyUsage(), byMode: {}, byModel: {}, days: {} }
+  return {
+    version: USAGE_VERSION,
+    lifetime: emptyUsage(),
+    byMode: {},
+    byModel: {},
+    days: {},
+    // Per session, so the panel can answer "did anyone take the suggestions" without
+    // reading the log. Filled from now on: nothing before this existed can be recovered.
+    sessions: {},
+    // Accepts with no session id: counted so they are visible, never folded into a
+    // session that did not earn them.
+    adoptedUnknown: 0,
+  }
 }
 
 // `accrued` is the slice of history that happened after this process started but before
@@ -2093,10 +2116,24 @@ function addLedgerData(a, b) {
     for (const [key, bucket] of Object.entries(right ?? {})) out[key] = addBucket(left[key], bucket)
     return out
   }
+  const addSessions = (left = {}, right = {}) => {
+    const out = { ...left }
+    for (const [key, row] of Object.entries(right ?? {})) {
+      const seen = out[key] ?? { calls: 0, adopted: 0, lastAt: 0 }
+      out[key] = {
+        calls: Number(seen.calls ?? 0) + Number(row?.calls ?? 0),
+        adopted: Number(seen.adopted ?? 0) + Number(row?.adopted ?? 0),
+        lastAt: Math.max(Number(seen.lastAt ?? 0), Number(row?.lastAt ?? 0)),
+      }
+    }
+    return out
+  }
   return {
     version: USAGE_VERSION,
     lifetime: addBucket(a.lifetime, b.lifetime),
     byMode: addMap(a.byMode, b.byMode),
+    sessions: addSessions(a.sessions, b.sessions),
+    adoptedUnknown: Number(a.adoptedUnknown ?? 0) + Number(b.adoptedUnknown ?? 0),
     byModel: addMap(a.byModel, b.byModel),
     days: addMap(a.days, b.days),
   }
@@ -2171,6 +2208,62 @@ function forgetLoadedLedger() {
 }
 
 /** Record one call. Never throws: a broken ledger must not break a suggestion. */
+/** One entry per session, keyed by the id the Host already logs. */
+function sessionEntry(ledger, sessionId) {
+  const key = String(sessionId).slice(0, SESSION_ID_MAX)
+  const sessions = (ledger.sessions ??= {})
+  const entry = (sessions[key] ??= { calls: 0, adopted: 0, lastAt: 0 })
+  return entry
+}
+
+/** A call belongs to its session: the panel shows adoption against this denominator. */
+function noteSessionCall(ledger, sessionId, when) {
+  const entry = sessionEntry(ledger, sessionId)
+  entry.calls = Number(entry.calls ?? 0) + 1
+  entry.lastAt = Math.max(Number(entry.lastAt ?? 0), Number(when ?? Date.now()))
+}
+
+/**
+ * An accept belongs to its session too — and to nothing when the beacon arrived without
+ * one. Folding those into whatever session happens to be around would inflate a number
+ * that is supposed to describe a real conversation.
+ */
+function noteAdoption(sessionId, at) {
+  const when = Number(at ?? Date.now())
+  const target = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null
+  for (const ledger of [usageLedger.data, usageLedger.loaded !== true ? (usageLedger.accumulated ??= emptyLedger()) : null]) {
+    if (ledger === null) continue
+    if (target === null) {
+      ledger.adoptedUnknown = Number(ledger.adoptedUnknown ?? 0) + 1
+      continue
+    }
+    const entry = sessionEntry(ledger, target)
+    entry.adopted = Number(entry.adopted ?? 0) + 1
+    entry.lastAt = Math.max(Number(entry.lastAt ?? 0), when)
+  }
+  usageLedger.dirty = true
+  scheduleUsageFlush()
+}
+
+/**
+ * Read-time view of the per-session rows: old ones fall out of the window, and only the
+ * newest SESSION_PAYLOAD_LIMIT travel to the browser. Nothing is deleted here — the file
+ * keeps them until a later decision says otherwise.
+ */
+function recentSessions(ledger = usageLedger.data, at = Date.now()) {
+  const cutoff = Number(at) - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000
+  return Object.entries(ledger?.sessions ?? {})
+    .map(([sessionId, value]) => ({
+      sessionId,
+      calls: Number(value?.calls ?? 0),
+      adopted: Number(value?.adopted ?? 0),
+      lastAt: Number(value?.lastAt ?? 0),
+    }))
+    .filter((row) => row.lastAt >= cutoff)
+    .sort((left, right) => right.lastAt - left.lastAt)
+    .slice(0, Math.min(SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT))
+}
+
 function noteUsage({ mode, model, usage, sessionId, at } = {}) {
   try {
     // Probe traffic costs real money, but it is not the user's usage. Keeping it out
@@ -2205,6 +2298,8 @@ function noteUsage({ mode, model, usage, sessionId, at } = {}) {
       const entry = usageLedger.session.get(sessionId) ?? emptyUsage()
       addToBucket(entry, usage)
       usageLedger.session.set(sessionId, entry)
+      noteSessionCall(usageLedger.data, sessionId, when)
+      if (usageLedger.loaded !== true) noteSessionCall(usageLedger.accumulated ??= emptyLedger(), sessionId, when)
     }
     usageLedger.dirty = true
     scheduleUsageFlush()
@@ -2332,6 +2427,10 @@ function usageSnapshot({ sessionId } = {}) {
     byModel: usageLedger.data.byModel,
     today: { ...today },
     session: { ...session },
+    // Newest first, read-time filtered: the file keeps everything, the browser gets
+    // what a panel can show.
+    sessions: recentSessions(usageLedger.data),
+    adoptedUnknown: Number(usageLedger.data.adoptedUnknown ?? 0),
     retentionDays: USAGE_RETENTION_DAYS,
     price: { asOf: PRICE_TABLE.asOf, currency: PRICE_TABLE.currency, cnyPerUsd: PRICE_TABLE.cnyPerUsd },
   }
@@ -3835,6 +3934,9 @@ async function handleBeacon(token, req, res) {
       // Without it "ignored" is one bucket and the curve behind it is invisible.
       reason: typeof body?.reason === 'string' ? body.reason.slice(0, 40) : null,
     })
+    // The panel's adoption number lives in the ledger, not in the log: a metric you can
+    // only get by grepping an 8 MB file is a metric nobody looks at.
+    if (body?.event === 'adopted') noteAdoption(body?.sessionId, Date.now())
     respond(res, 200, { ok: true })
   } catch (error) {
       const aborted = error?.[ABORTED] === true
@@ -3949,7 +4051,7 @@ function cacheEntries() {
 export const __test = { COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size: () => cache.size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

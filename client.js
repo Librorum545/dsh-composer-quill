@@ -151,7 +151,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.today': '今天',
       'usage.session': '本会话',
       'usage.lifetime': '累计',
-      'usage.uncosted': '未计价',
+      'usage.sessions': '最近会话（采纳/调用）',
+  'usage.adoptedUnknown': '没有会话 id 的采纳：',
+  'usage.uncosted': '未计价',
       'usage.price': '按价目',
       'usage.holidayNote': '节假日按工作日计价',
       'usage.reset': '重置累计',
@@ -239,7 +241,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.today': 'Today',
       'usage.session': 'This Session',
       'usage.lifetime': 'Lifetime',
-      'usage.uncosted': 'Not priced',
+      'usage.sessions': 'Recent sessions (taken/calls)',
+  'usage.adoptedUnknown': 'Acceptances with no session: ',
+  'usage.uncosted': 'Not priced',
       'usage.price': 'Priced',
       'usage.holidayNote': 'holidays billed as weekdays',
       'usage.reset': 'Reset',
@@ -4711,6 +4715,26 @@ const COVERED_DEBOUNCE_MS = 1200
       }
 
       const uncosted = snap.lifetime?.uncosted ?? 0
+      // Per-session adoption: the ledger counts accepts per session (and separates the
+      // ones that arrived without a session id). A rate you cannot see per conversation
+      // tells you nothing about which kind of conversation the plugin is good at.
+      const sessions = Array.isArray(snap.sessions) ? snap.sessions.slice(0, 5) : []
+      const sessionRows = sessions.map((row) => {
+        const calls = Number(row?.calls ?? 0)
+        const adopted = Number(row?.adopted ?? 0)
+        const share = calls > 0 ? `${Math.round((adopted / calls) * 100)}%` : '—'
+        const id = String(row?.sessionId ?? '')
+        const short = id.length > 12 ? `${id.slice(0, 6)}…${id.slice(-4)}` : (id === '' ? '—' : id)
+        return h('div', {
+          key: `session-${id}`,
+          'data-composer-quill': 'usage-session',
+          style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '16px', minHeight: '22px' },
+        },
+        h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' } }, `${short}${t('glue.dot')}`),
+        h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11px', fontVariantNumeric: 'tabular-nums' } },
+          `${adopted}/${calls}${t('glue.dot')}${share}`))
+      })
+      const unknown = Number(snap.adoptedUnknown ?? 0)
       const rows = [
         line(t('usage.today'), snap.today),
         sessionId === '' ? null : line(t('usage.session'), snap.session),
@@ -4722,6 +4746,16 @@ const COVERED_DEBOUNCE_MS = 1200
         style: { display: 'flex', flexDirection: 'column' },
       },
       ...rows,
+      sessionRows.length === 0 ? null : h('div', {
+        style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', marginTop: '6px' },
+      }, t('usage.sessions')),
+      ...sessionRows,
+      unknown > 0
+        ? h('div', {
+          'data-composer-quill': 'usage-session-unknown',
+          style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', marginTop: '2px' },
+        }, `${t('usage.adoptedUnknown')}${unknown}`)
+        : null,
       uncosted > 0
         ? h('div', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', marginTop: '2px' } },
           labelLine(t, t('usage.uncosted'), uncosted))

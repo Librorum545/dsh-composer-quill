@@ -6862,6 +6862,48 @@ group('the snapshot pages still point at things that exist')
   })
 }
 
+group('host: the per-session ledger')
+
+
+  check('a call and an accept land on the session that produced them', () => {
+    const { noteUsage, noteAdoption, recentSessions, resetUsage } = host.__test
+    resetUsage()
+    noteUsage({ mode: 'compose', model: 'deepseek-flash', usage: null, sessionId: 's-a', at: 1_000 })
+    noteUsage({ mode: 'compose', model: 'deepseek-flash', usage: null, sessionId: 's-a', at: 2_000 })
+    noteUsage({ mode: 'next', model: 'deepseek-flash', usage: null, sessionId: 's-b', at: 3_000 })
+    noteAdoption('s-a', 4_000)
+    noteAdoption('', 5_000)
+    const rows = recentSessions(undefined, 6_000)
+    assert.deepEqual(rows.map((row) => [row.sessionId, row.calls, row.adopted]), [['s-a', 2, 1], ['s-b', 1, 0]])
+    // An accept with no session is counted, never folded into one that did not earn it.
+    assert.equal(recentSessions(undefined, 6_000).length, 2)
+    resetUsage()
+  })
+
+  check('the session list keeps the retention window and the newest rows only', () => {
+    const { recentSessions, SESSION_PAYLOAD_LIMIT } = host.__test
+    const now = 1_000_000_000_000
+    const sessions = {}
+    for (let i = 0; i < 25; i += 1) sessions[`s-${i}`] = { calls: i, adopted: 0, lastAt: now - i * 1_000 }
+    sessions['too-old'] = { calls: 9, adopted: 1, lastAt: now - 40 * 24 * 60 * 60 * 1000 }
+    const rows = recentSessions({ sessions }, now)
+    assert.equal(rows.length, SESSION_PAYLOAD_LIMIT)
+    assert.equal(rows[0].sessionId, 's-0', 'newest first')
+    assert.equal(rows.some((row) => row.sessionId === 'too-old'), false, 'outside the retention window')
+    assert.equal(rows.some((row) => row.sessionId === 's-24'), false, 'beyond the payload limit')
+  })
+
+  check('merging two ledgers adds sessions instead of replacing them', () => {
+    const { addLedgerData } = host.__test
+    const merged = addLedgerData(
+      { sessions: { s: { calls: 1, adopted: 0, lastAt: 5 } }, adoptedUnknown: 1 },
+      { sessions: { s: { calls: 2, adopted: 1, lastAt: 7 }, t: { calls: 1, adopted: 0, lastAt: 3 } }, adoptedUnknown: 2 },
+    )
+    assert.deepEqual(merged.sessions.s, { calls: 3, adopted: 1, lastAt: 7 })
+    assert.deepEqual(merged.sessions.t, { calls: 1, adopted: 0, lastAt: 3 })
+    assert.equal(merged.adoptedUnknown, 3)
+  })
+
 // ---- documentation counts -------------------------------------------------
 // README and DEVELOPMENT state how many checks and scenarios exist. Those four
 // numbers were maintained by hand and three of them had already drifted (272
