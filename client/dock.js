@@ -715,7 +715,12 @@
         },
         h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' } }, `${short}${t('glue.dot')}`),
         h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11px', fontVariantNumeric: 'tabular-nums' } },
-          `${adopted}/${calls}${t('glue.dot')}${share}`))
+          // A suggestion restored from the local cache is accepted without a model call,
+          // so the row can read 1 adopted / 0 calls. Saying so beats printing "1/0 · —",
+          // which looks like a bug in the count.
+          calls === 0
+            ? t('usage.sessionNoCalls').replace('{adopted}', String(adopted))
+            : `${adopted}/${calls}${t('glue.dot')}${share}`))
       })
       const unknown = Number(snap.adoptedUnknown ?? 0)
       const rows = [

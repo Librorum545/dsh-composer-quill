@@ -6862,6 +6862,15 @@ group('the snapshot pages still point at things that exist')
   })
 }
 
+check('a session row with no calls says so instead of dividing by zero', () => {
+  const dockSource = readFileSync(new URL('../client/dock.js', import.meta.url), 'utf8')
+  const prelude = readFileSync(new URL('../client/prelude.js', import.meta.url), 'utf8')
+  assert.equal(dockSource.includes("calls === 0"), true, 'the row must branch on a zero denominator')
+  assert.equal(dockSource.includes("t('usage.sessionNoCalls')"), true, 'the zero branch must use its own wording')
+  // Both dictionaries, or one of them falls back to the raw key.
+  assert.equal(prelude.split("'usage.sessionNoCalls'").length - 1, 2, 'the wording needs a zh and an en string')
+})
+
 group('host: the per-session ledger')
 
 

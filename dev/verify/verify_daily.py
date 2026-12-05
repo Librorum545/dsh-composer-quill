@@ -1449,11 +1449,12 @@ def main() -> int:
         )
         record(
             "S77 用量面板按会话列出采纳率",
-            len(rows) == 2
+            len(rows) == 3
             and "2/5" in rows[0]
             and "40%" in rows[0]
             and "1/4" in rows[1]
             and "25%" in rows[1]
+            and "采纳 1（无调用）" in rows[2]
             and unknown_row is not None
             and "1" in unknown_row,
             f"会话行={rows} unknown={unknown_row!r}",

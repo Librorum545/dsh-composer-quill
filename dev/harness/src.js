@@ -48,6 +48,8 @@ window.fetch = async (url, init) => {
       sessions: [
         { sessionId: 'session-aaaabbbb-cccc-dddd-eeee-ffff00001111', calls: 5, adopted: 2, lastAt: 1 },
         { sessionId: 'session-11112222-3333-4444-5555-666677778888', calls: 4, adopted: 1, lastAt: 0 },
+        // Restored from cache: adopted with no model call behind it.
+        { sessionId: 'session-99998888-7777-6666-5555-444433332222', calls: 0, adopted: 1, lastAt: 0 },
       ],
       adoptedUnknown: 1,
       retentionDays: 30,
@@ -215,6 +217,7 @@ const labels = {
   'usage.today': '今天',
   'usage.session': '本会话',
   'usage.lifetime': '累计',
+  'usage.sessionNoCalls': '采纳 {adopted}（无调用）',
   'usage.sessions': '最近会话（采纳/调用）',
   'usage.adoptedUnknown': '没有会话 id 的采纳：',
   'usage.uncosted': '未计价',

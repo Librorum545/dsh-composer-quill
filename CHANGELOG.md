@@ -13,6 +13,8 @@
 
 现实约束：升级前发生的采纳补不回来（账本从来没有这个信息），面板这段只代表「自升级起」。
 
+没有调用的会话行写「采纳 1（无调用）」：来自本地缓存恢复的建议被采纳时没有模型调用，分母是 0，印成 `1/0 · —` 像计数坏了。不为这个扩账本，只换措辞。
+
 检查：`a call and an accept land on the session that produced them`、`the session list keeps the retention window and the newest rows only`、`merging two ledgers adds sessions instead of replacing them`、`every accept is reported, whether or not capture is on`；场景 `S77`（夹具给两行会话，面板显示 `2/5 · 40%`、`1/4 · 25%` 与 unknown 行）。
 
 ### 未发布

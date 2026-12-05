@@ -151,7 +151,8 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.today': '今天',
       'usage.session': '本会话',
       'usage.lifetime': '累计',
-      'usage.sessions': '最近会话（采纳/调用）',
+      'usage.sessionNoCalls': '采纳 {adopted}（无调用）',
+  'usage.sessions': '最近会话（采纳/调用）',
   'usage.adoptedUnknown': '没有会话 id 的采纳：',
   'usage.uncosted': '未计价',
       'usage.price': '按价目',
@@ -241,7 +242,8 @@ const COVERED_DEBOUNCE_MS = 1200
       'usage.today': 'Today',
       'usage.session': 'This Session',
       'usage.lifetime': 'Lifetime',
-      'usage.sessions': 'Recent sessions (taken/calls)',
+      'usage.sessionNoCalls': '{adopted} taken (no calls)',
+  'usage.sessions': 'Recent sessions (taken/calls)',
   'usage.adoptedUnknown': 'Acceptances with no session: ',
   'usage.uncosted': 'Not priced',
       'usage.price': 'Priced',
@@ -4732,7 +4734,12 @@ const COVERED_DEBOUNCE_MS = 1200
         },
         h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px' } }, `${short}${t('glue.dot')}`),
         h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11px', fontVariantNumeric: 'tabular-nums' } },
-          `${adopted}/${calls}${t('glue.dot')}${share}`))
+          // A suggestion restored from the local cache is accepted without a model call,
+          // so the row can read 1 adopted / 0 calls. Saying so beats printing "1/0 · —",
+          // which looks like a bug in the count.
+          calls === 0
+            ? t('usage.sessionNoCalls').replace('{adopted}', String(adopted))
+            : `${adopted}/${calls}${t('glue.dot')}${share}`))
       })
       const unknown = Number(snap.adoptedUnknown ?? 0)
       const rows = [
