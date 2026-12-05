@@ -6796,6 +6796,13 @@ group('the snapshot pages still point at things that exist')
     assert.deepEqual(gone, [], `cited but not a commit in this history: ${gone.join(', ')}`)
   })
 
+  check('the regression page cites no corpus case ids', () => {
+    // The corpus is gitignored, so a case id in the page can never be checked or
+    // reproduced by anyone else. Name the shape instead (draft, session, run).
+    const ids = [...page.matchAll(/\bcases?[-_ ]?[0-9]{2,3}\b/gi)].map((m) => m[0])
+    assert.deepEqual(ids, [], `case ids in docs/REGRESSION.md: ${ids.join(', ')}`)
+  })
+
   check('every scenario the regression page cites still exists', () => {
     assert.equal(scenarios.length >= 1, true, `scenarios found: ${scenarios.length}`)
     const gone = scenarios.filter((id) => !new RegExp(`\\b${id}\\b`).test(verify))
