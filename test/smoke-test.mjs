@@ -6601,6 +6601,134 @@ if (filterArg === undefined) {
   }
 }
 
+// ---- README: the key table and the settings table --------------------------
+// These two tables are what a user reads before changing anything, and they were
+// the last prose tables with no check behind them. Keys are compared in order
+// (a moved row is a different table), defaults are rendered from the config
+// itself, and the notes are held to the few facts in them that the code owns:
+// the ranges a value is clamped to and the size the log rotates at.
+if (filterArg === undefined) {
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const api = moduleExports.__test
+  const hostApi = host.__test
+  const defaults = api.DEFAULT_CONFIG
+  const config = readDoc('client/config.js')
+  const clampOf = (field) => {
+    const found = new RegExp(`clamp\\(source\\.${field}, (\\d+), (\\d+)`).exec(config)
+    return found === null ? null : [Number(found[1]), Number(found[2])]
+  }
+  const drift = []
+
+  // 1. The chords, in order. `←` `→` are navigation, not bindings.
+  const chordOrder = (name) => {
+    // Only the key table: it starts at the header row and ends at the first blank line.
+    const table = /\| (?:按键|Key) \| (?:作用|Effect) \|([\s\S]*?)\n\n/.exec(readDoc(name))?.[1] ?? ''
+    const chords = []
+    for (const line of table.split('\n')) {
+      // First cell only: the last row's sentence mentions `Esc` in its explanation.
+      const first = line.split('|')[1] ?? ''
+      for (const found of first.matchAll(/`([^`]+)`/g)) {
+        // Arrows are navigation between candidates, not a binding the user sets.
+        if (found[1] === '←' || found[1] === '→') continue
+        chords.push(found[1])
+      }
+    }
+    return chords
+  }
+  const expectedChords = [defaults.keys.accept, defaults.keys.dismiss, defaults.keys.manual]
+  for (const name of ['README.md', 'README.en.md']) {
+    const got = chordOrder(name)
+    if (JSON.stringify(got) !== JSON.stringify(expectedChords)) {
+      drift.push(`${name}: key table lists ${JSON.stringify(got)}, DEFAULT_KEYS is ${JSON.stringify(expectedChords)}`)
+    }
+  }
+
+  // 2. Every setting has exactly one row, and its default column is the value the
+  //    code ships. The label is the only thing not derivable, so it is declared here
+  //    and every config key has to appear exactly once across the two languages.
+  const rows = {
+    zh: {
+      keys: '键盘：采纳 / 关闭 / 手动', nextEnabled: '下一句', composeEnabled: '补写', mode: '模式',
+      ignoreLimit: '忽略次数', capture: '抓取建议尾巴', language: '语言', debounceMs: '停顿',
+      timeoutMs: '超时', modelRoute: '插件使用模型', reasoning: '思考强度',
+    },
+    en: {
+      keys: 'Keyboard: accept / dismiss / manual', nextEnabled: 'Next message', composeEnabled: 'Completion', mode: 'Mode',
+      ignoreLimit: 'Ignore limit', capture: 'Capture suggestion tails', language: 'Language', debounceMs: 'Pause',
+      timeoutMs: 'Timeout', modelRoute: 'Model used by the plugin', reasoning: 'Thinking',
+    },
+  }
+  const defaultsText = {
+    zh: {
+      keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
+      nextEnabled: '开', composeEnabled: '开', mode: '自动',
+      ignoreLimit: `${defaults.ignoreLimit} 次`, capture: '关', language: '跟随系统',
+      debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
+      modelRoute: '跟随会话', reasoning: '关闭',
+    },
+    en: {
+      keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
+      nextEnabled: 'on', composeEnabled: 'on', mode: 'automatic',
+      ignoreLimit: `${defaults.ignoreLimit} ignore`, capture: 'Off', language: 'follow system',
+      debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
+      modelRoute: 'follow the session', reasoning: 'off',
+    },
+  }
+  const keysInUse = new Set()
+  for (const [lang, file] of [['zh', 'README.md'], ['en', 'README.en.md']]) {
+    const text = readDoc(file)
+    const table = /\| (?:项|Setting) \| (?:默认|Default) \| (?:说明|Meaning) \|([\s\S]*?)\n\n/.exec(text)?.[1] ?? ''
+    for (const [key, label] of Object.entries(rows[lang])) {
+      keysInUse.add(key)
+      const line = new RegExp(`^\\| ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\| (.+?) \\| `, 'm').exec(table)
+      if (line === null) {
+        drift.push(`${file}: no settings row for ${key} ("${label}")`)
+        continue
+      }
+      const cell = line[1].replace(/^`|`$/g, '')
+      const expected = defaultsText[lang][key]
+      if (cell !== expected) drift.push(`${file}: ${key} default says “${cell}”, the code says “${expected}”`)
+    }
+  }
+  // A setting missing from the table is a setting nobody can find.
+  for (const key of Object.keys(defaults)) {
+    if (!keysInUse.has(key)) drift.push(`the settings table has no row for ${key}`)
+  }
+
+  // 3. The notes own two facts each: the clamp range and the log cap.
+  const noteChecks = [
+    ['README.md', '停顿', clampOf('debounceMs')],
+    ['README.md', '超时', clampOf('timeoutMs')],
+    ['README.en.md', 'Pause', clampOf('debounceMs')],
+    ['README.en.md', 'Timeout', clampOf('timeoutMs')],
+  ]
+  for (const [file, label, range] of noteChecks) {
+    if (range === null) {
+      drift.push(`client/config.js: no clamp found for ${label}`)
+      continue
+    }
+    const line = new RegExp(`^\\| ${label} \\| [^|]*\\| (.*?) \\|$`, 'm').exec(readDoc(file))
+    const note = line?.[1] ?? ''
+    const wanted = `${range[0]}–${range[1]}`
+    if (!note.includes(wanted)) drift.push(`${file}: ${label} note does not state the clamp ${wanted}`)
+  }
+  const logMb = hostApi.LOG_MAX_BYTES / (1024 * 1024)
+  for (const file of ['README.md', 'README.en.md']) {
+    const line = new RegExp('^\\| (?:抓取建议尾巴|Capture suggestion tails) \\| [^|]*\\| (.*?) \\|$', 'm').exec(readDoc(file))
+    const note = line?.[1] ?? ''
+    if (!note.includes(`${logMb} MB`)) drift.push(`${file}: capture note does not state the ${logMb} MB log cap`)
+  }
+
+  if (drift.length > 0) {
+    failed += 1
+    failures.push('the README tables')
+    console.log('README tables:')
+    for (const line of drift) console.log(`  ${line}`)
+  } else {
+    console.log(`readme tables: ${expectedChords.length} chords, ${keysInUse.size} settings, 0 drift`)
+  }
+}
+
 const summary = [
   '',
   `${passed} passed`,
