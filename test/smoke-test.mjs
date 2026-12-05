@@ -927,13 +927,27 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(profile.usesGreeting, false)
 })
 
-check('a line that sounds like the assistant cannot outrank the user\'s usual length', () => {
+check('a line that sounds like the assistant is not preferred any more', () => {
   const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT } = host.__test
-  // The weights are not tuned (59 real conversations showed no gradeable
-  // difference between 0 and 0.8), so what is pinned is the one rule that made
-  // 0.3 win over 0.8: the overlap term's whole range must stay under the length
-  // term's, or "echoes the assistant" overrules "writes like this person".
+  // Issue #18 measured this term twice: 117 real "next message" cases gave
+  // 65.8% hard cases when the overlap was rewarded and 67.8% when it was
+  // penalised (sign test p = 0.894), and sweeping 0.5 / 0.7 / 0.9 moved the
+  // winner in 10 of 117 cases with no reliable direction. So the term is kept
+  // in the code at 0 — the ordering stays explainable, and revisiting the
+  // decision is one number.
+  assert.equal(RANK_OVERLAP_WEIGHT, 0, 'the overlap term must not prefer echo')
   assert.equal(RANK_OVERLAP_WEIGHT < RANK_LENGTH_WEIGHT, true, `${RANK_OVERLAP_WEIGHT} < ${RANK_LENGTH_WEIGHT}`)
+
+  // Behaviour, not the constant: at equal length the candidate that quotes the
+  // assistant back must not overtake the one that does not. At weight 0.3 the
+  // first line below came out on top; the second has the larger index term.
+  const profile = { count: 5, avgChars: 9, language: 'zh', usesGreeting: false }
+  const lastAssistant = '报错指向第 42 行的空指针，需要贴出那附近十行日志。'
+  const ranked = rankCandidates(
+    ['我把日志贴出来看一下', '贴出那附近十行日志'],
+    { profile, lastAssistant, lastUser: '帮我看下报错' },
+  )
+  assert.equal(ranked[0], '我把日志贴出来看一下', JSON.stringify(ranked))
 })
 
 check('a Chinese greeting is recognised as one', () => {

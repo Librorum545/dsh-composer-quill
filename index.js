@@ -940,7 +940,15 @@ const GREETING_RE = /^(?:好的|嗯|哦|收到|没问题)(?=[，,。！!？?、\
  * pins that inequality instead of the values.
  */
 const RANK_LENGTH_WEIGHT = 0.6
-const RANK_OVERLAP_WEIGHT = 0.3
+// Zero, on purpose (issue #18). This term used to be worth 0.3, and 0.8 before
+// that, on the assumption that a suggestion echoing the assistant's recent line
+// is more likely to be what the user meant. Measured on 117 real "next message"
+// cases it does not hold: rewarding the overlap gave 65.8% hard cases,
+// penalising it gave 67.8% (sign test p = 0.894), and sweeping the weight over
+// 0.5 / 0.7 / 0.9 changed the winner in 10 of 117 cases with no reliable
+// direction. The term stays in the code at 0 so the ordering is still
+// explainable and revisiting it is a one-number change.
+const RANK_OVERLAP_WEIGHT = 0
 
 /** Rank candidates: drop the ones that cannot be right, then prefer the ones that fit. */
 function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', locale = '', forced = '' } = {}) {
