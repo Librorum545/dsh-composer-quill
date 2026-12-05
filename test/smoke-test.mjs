@@ -6717,6 +6717,47 @@ group('the learning table is the sample recorder')
   })
 }
 
+group('the prompt checklist keeps its shape')
+
+{
+  const page = readFileSync(new URL('../docs/PROMPT_REVIEW.md', import.meta.url), 'utf8')
+  const items = [...page.matchAll(/^- \[([ x])\] \*\*([A-F]\d)( ★)? /gm)]
+    .map((match) => ({ id: match[2], starred: match[3] !== undefined, ticked: match[1] === 'x' }))
+  const byGroup = items.reduce((counts, item) => {
+    const group = item.id[0]
+    counts[group] = (counts[group] ?? 0) + 1
+    return counts
+  }, {})
+
+  check('the checklist is twenty-four numbered items across six groups', () => {
+    assert.equal(items.length, 24, `items found: ${items.length}`)
+    assert.deepEqual(Object.keys(byGroup).sort(), ['A', 'B', 'C', 'D', 'E', 'F'])
+    const ids = items.map((item) => item.id)
+    assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.filter((id, i) => ids.indexOf(id) !== i).join(', ')}`)
+    // The doc promises "8 条标 ★ 的必须绿"; the count is the contract, not which ones.
+    const starred = items.filter((item) => item.starred).map((item) => item.id)
+    assert.equal(starred.length, 8, `starred: ${starred.join(', ')}`)
+  })
+
+  check('every id the other tables mention exists in the checklist', () => {
+    const ids = new Set(items.map((item) => item.id))
+    const referenced = new Set()
+    for (const table of ['第一次审计', '机器已经查到的部分']) {
+      const section = page.slice(page.indexOf(table))
+      for (const match of (section.slice(0, section.indexOf('\n## ')).matchAll(/\b([A-F]\d)\b/g))) {
+        referenced.add(match[1])
+      }
+    }
+    const phantom = [...referenced].filter((id) => !ids.has(id))
+    assert.deepEqual(phantom, [], `ids named in a table but missing from the checklist: ${phantom.join(', ')}`)
+    // And the audit table has to cover every item it claims to have changed.
+    const auditSection = page.slice(page.indexOf('第一次审计'), page.indexOf('## 怎么用'))
+    const audited = new Set([...auditSection.matchAll(/\| ([A-F]\d)(?: [★△])? \|/g)].map((match) => match[1]))
+    const unknown = [...audited].filter((id) => !ids.has(id))
+    assert.deepEqual(unknown, [], `audit rows for items that do not exist: ${unknown.join(', ')}`)
+  })
+}
+
 // ---- documentation counts -------------------------------------------------
 // README and DEVELOPMENT state how many checks and scenarios exist. Those four
 // numbers were maintained by hand and three of them had already drifted (272
