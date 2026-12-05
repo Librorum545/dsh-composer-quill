@@ -6479,6 +6479,25 @@ if (filterArg === undefined) {
     if (!existsSync(new URL(`../dev/verify/${match[1]}.py`, import.meta.url))) drift.push(`docs/DEVELOPMENT.md: dev/verify/${match[1]}.py is named but missing`)
   }
 
+  // 7. Trace event names and SSE frame names: a renamed event makes the log
+  //    unreadable long before anyone notices the document is wrong.
+  // Half the events are written by the host (`trace`) and half arrive from the
+  // browser (`report` over /beacon); both land in the same log file.
+  const traceNames = new Set([
+    ...[...hostText.matchAll(/trace\('([a-z][a-z-]*)'/g)].map((match) => match[1]),
+    ...[...clientSources.matchAll(/report\('([a-z][a-z-]*)'/g)].map((match) => match[1]),
+  ])
+  const eventTable = /\| 事件 \| 含义 \|([\s\S]*?)\n\n/.exec(development)?.[1] ?? ''
+  for (const match of eventTable.matchAll(/^\| `([a-z][a-z-]*)`/gm)) {
+    const name = match[1]
+    if (!traceNames.has(name)) drift.push(`docs/DEVELOPMENT.md: trace event ${name} is documented, the host never traces it`)
+  }
+  const frameNames = new Set([...hostText.matchAll(/send\('([a-z]+)'/g)].map((match) => match[1]))
+  const frameTable = /\| 帧 \| 载荷 \| 语义 \|([\s\S]*?)\n\n/.exec(protocol)?.[1] ?? ''
+  for (const match of frameTable.matchAll(/^\| `([a-z]+)`/gm)) {
+    const name = match[1]
+    if (!frameNames.has(name)) drift.push(`docs/PROTOCOL.md: frame ${name} is documented, the host never sends it`)
+  }
   if (drift.length > 0) {
     failed += 1
     failures.push('the documentation tables')
