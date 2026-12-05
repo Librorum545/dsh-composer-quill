@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { homedir, tmpdir as tmpdirOf } from 'node:os'
 import { tmpdir } from 'node:os'
 import { buildClient } from '../dev/tools/build-client.mjs'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 // --- runner -----------------------------------------------------------------
@@ -6755,6 +6755,43 @@ group('the prompt checklist keeps its shape')
     const audited = new Set([...auditSection.matchAll(/\| ([A-F]\d)(?: [★△])? \|/g)].map((match) => match[1]))
     const unknown = [...audited].filter((id) => !ids.has(id))
     assert.deepEqual(unknown, [], `audit rows for items that do not exist: ${unknown.join(', ')}`)
+  })
+}
+
+group('the snapshot pages still point at things that exist')
+
+{
+  const page = readFileSync(new URL('../docs/REGRESSION.md', import.meta.url), 'utf8')
+  const probes = [...new Set([...page.matchAll(/`(dev\/probes\/[a-z0-9._/-]+\.(?:mjs|py))`/g)].map((m) => m[1]))]
+  const commits = [...new Set([...page.matchAll(/`([0-9a-f]{7})`/g)].map((m) => m[1]))]
+  const scenarios = [...new Set([...page.matchAll(/\b(S\d{1,2}[a-z]?)\b/g)].map((m) => m[1]))]
+  const verify = readFileSync(new URL('../dev/verify/verify_daily.py', import.meta.url), 'utf8')
+
+  check('every probe the regression page cites is still in the tree', () => {
+    assert.equal(probes.length >= 5, true, `probes found: ${probes.length}`)
+    const gone = probes.filter((rel) => !existsSync(new URL(`../${rel}`, import.meta.url)))
+    assert.deepEqual(gone, [], `cited but missing: ${gone.join(', ')}`)
+  })
+
+  check('every commit the regression page cites is in this history', () => {
+    assert.equal(commits.length >= 1, true, `commits found: ${commits.length}`)
+    const inRepo = existsSync(new URL('../.git', import.meta.url)) || existsSync(new URL('../.git/HEAD', import.meta.url))
+    if (!inRepo) return // a published tarball has no history to check against
+    const gone = commits.filter((sha) => {
+      try {
+        execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'ignore' })
+        return false
+      } catch {
+        return true
+      }
+    })
+    assert.deepEqual(gone, [], `cited but not a commit in this history: ${gone.join(', ')}`)
+  })
+
+  check('every scenario the regression page cites still exists', () => {
+    assert.equal(scenarios.length >= 1, true, `scenarios found: ${scenarios.length}`)
+    const gone = scenarios.filter((id) => !new RegExp(`\\b${id}\\b`).test(verify))
+    assert.deepEqual(gone, [], `cited but not in verify_daily.py: ${gone.join(', ')}`)
   })
 }
 
