@@ -1,3 +1,17 @@
+### 未发布（文档里的数字开始受检查）
+
+同一类问题一次扫完：文档里凡是「代码能回答的事实」，现在都由 `npm test` 末尾两段校验，
+而不是每次靠人发现。
+
+- 计数：README 双语与 `docs/DEVELOPMENT.md` 的单测/场景数原先停在 272/269，改为与套件
+  自己的通过数（293）和 `EXPECTED_SCENARIOS`（88）比对。
+- 常量：`docs/ARCHITECTURE.md` 的三处缓存参数已经漂了——内存上限写 128（实际 `CACHE_CAPACITY = 64`）、
+  浏览器 TTL 写 10 分钟（实际 24 小时）、条目上限写 40（实际 `SUGGEST_MAX = 60`）。
+- 结构：`docs/DEVELOPMENT.md` 的「九段」改成 10 段（与 `client/*.js` 一致）；
+  `docs/PROTOCOL.md` 的退避阶梯与 `HISTORY_RETRY_DELAYS` 比对。
+- 链接：`docs/*.md` 里的相对链接必须能在仓库内解析（此前有两处指向 npm 包里不存在的目录）。
+- 校验只在不带 `--filter` 时运行：跑一半的套件不能代表整体。
+
 ### 未发布（建议 id，以及被忽略的那一半）
 
 - 每条建议现在有一个 `<draftHash>-<序号>` 的 id：随 `final` 帧（SSE）或响应体（JSON）

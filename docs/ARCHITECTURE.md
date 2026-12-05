@@ -115,9 +115,9 @@
 
 | 层 | 位置 | 键 | TTL | 失效 |
 | --- | --- | --- | --- | --- |
-| 宿主内存 | `cache: Map` | `会话\|模式\|草稿\|转录指纹\|provider/model\|语言\|epoch\|effort` | 120s（否定 10s） | 超 128 条按插入序淘汰最旧 |
+| 宿主内存 | `cache: Map` | `会话\|模式\|草稿\|转录指纹\|provider/model\|语言\|epoch\|effort` | 120s（否定 10s） | 超 64 条按插入序淘汰最旧 |
 | 宿主磁盘 | `<profile>/composer-quill-cache.json` | 同上 | 同上 | 启动时加载（>4MB 不加载，非有限时间戳丢弃）；异步写最近 64 条 |
-| 浏览器 | `localStorage['dsh.composer-quill.suggestions']` | `会话\|模式\|草稿` | 10 分钟 | 回合结束清空该会话全部条目；上限 40 条 |
+| 浏览器 | `localStorage['dsh.composer-quill.suggestions']` | `会话\|模式\|草稿哈希\|epoch\|模型/语言/强度` | 24 小时 | 回合结束清空该会话全部条目；上限 60 条 |
 
 设计要点：
 

@@ -6283,6 +6283,104 @@ group('the style tools notice what they claim to notice')
   })
 }
 
+// ---- documentation counts -------------------------------------------------
+// README and DEVELOPMENT state how many checks and scenarios exist. Those four
+// numbers were maintained by hand and three of them had already drifted (272
+// when the suite had 293). The comparison lives here, after every check has
+// registered and before the summary prints, because it must not itself be a
+// `check()`: it would change the number it verifies.
+// A filtered run cannot speak for the whole suite: only part of it ran.
+if (filterArg === undefined) {
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const scenarioText = readDoc('dev/verify/verify_daily.py')
+  const scenarios = Number(/EXPECTED_SCENARIOS = (\d+)/.exec(scenarioText)?.[1] ?? Number.NaN)
+  const labels = [...scenarioText.matchAll(/\bS(\d+)\b/g)].map((match) => Number(match[1]))
+  const highestLabel = labels.length === 0 ? Number.NaN : Math.max(...labels)
+
+  const claims = [
+    ['README.md', '单测 (\\d+) 项', passed],
+    ['README.md', '(\\d+) 项离线单测', passed],
+    ['README.en.md', '(\\d+) unit checks', passed],
+    ['README.en.md', '(\\d+) offline unit checks', passed],
+    ['docs/DEVELOPMENT.md', '(\\d+) 条用例', passed],
+    ['README.md', '浏览器场景 (\\d+) 项', scenarios],
+    ['README.en.md', '(\\d+) browser scenarios', scenarios],
+    ['docs/DEVELOPMENT.md', '(\\d+) 条场景', scenarios],
+    ['docs/DEVELOPMENT.md', '编号 S1–S(\\d+)，', highestLabel],
+  ]
+
+  const drift = []
+  for (const [file, pattern, expected] of claims) {
+    const found = new RegExp(pattern).exec(readDoc(file))
+    if (found === null) {
+      drift.push(`${file}: nothing matches /${pattern}/`)
+      continue
+    }
+    if (Number(found[1]) !== expected) {
+      drift.push(`${file}: /${pattern}/ says ${found[1]}, the code says ${expected}`)
+    }
+  }
+  if (drift.length > 0) {
+    failed += 1
+    failures.push('the documentation counts')
+    console.log('documentation counts:')
+    for (const line of drift) console.log(`  ${line}`)
+  }
+}
+
+// ---- documentation facts --------------------------------------------------
+// Same class as the counts above: a document states a constant, and nothing tells
+// anyone when the constant moves. These are the ones that already moved once.
+// A filtered run cannot speak for the whole suite: only part of it ran.
+if (filterArg === undefined) {
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const host = readDoc('index.js')
+  const config = readDoc('client/config.js')
+  const numberFrom = (text, pattern) => Number(new RegExp(pattern).exec(text)?.[1] ?? Number.NaN)
+
+  const cacheCapacity = numberFrom(host, 'const CACHE_CAPACITY = (\\d+)')
+  const suggestMax = numberFrom(config, 'const SUGGEST_MAX = (\\d+)')
+  const suggestTtlMinutes = numberFrom(config, 'const SUGGEST_TTL_MS = (\\d+) \\* 60 \\* 60_000') * 60
+  const fragments = readdirSync(new URL('../client/', import.meta.url)).filter((entry) => entry.endsWith('.js'))
+  const backoff = (JSON.parse(/const HISTORY_RETRY_DELAYS = (\[[^\]]+\])/.exec(readDoc('client/prelude.js'))?.[1] ?? 'null') ?? [])
+
+  const facts = [
+    ['docs/ARCHITECTURE.md', '超 (\\d+) 条按插入序淘汰最旧', cacheCapacity],
+    ['docs/ARCHITECTURE.md', '异步写最近 (\\d+) 条', cacheCapacity],
+    ['docs/ARCHITECTURE.md', "composer-quill\\.suggestions'\\][^\\n]*\\| (\\d+) 小时 \\|", suggestTtlMinutes / 60],
+    ['docs/ARCHITECTURE.md', "上限 (\\d+) 条 \\|", suggestMax],
+    ['docs/DEVELOPMENT.md', '浏览器源码（(\\d+) 段', fragments.length],
+    ['docs/DEVELOPMENT.md', '纯拼接（(\\d+) 段共用同一个闭包', fragments.length],
+    ['docs/PROTOCOL.md', '退避重试\\*\\*（1 s / (\\d+) s / 12 s', backoff[1] / 1000],
+  ]
+
+  const drift = []
+  for (const [file, pattern, expected] of facts) {
+    const found = new RegExp(pattern).exec(readDoc(file))
+    if (found === null) drift.push(`${file}: nothing matches /${pattern}/`)
+    else if (Number(found[1]) !== expected) drift.push(`${file}: /${pattern}/ says ${found[1]}, the code says ${expected}`)
+  }
+
+  // Links inside docs must resolve inside the repository: two of them pointed at
+  // directories that the npm package deliberately excludes.
+  for (const name of readdirSync(new URL('../docs/', import.meta.url)).filter((entry) => entry.endsWith('.md'))) {
+    const text = readDoc(`docs/${name}`)
+    for (const match of text.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)) {
+      const target = match[1]
+      if (/^[a-z]+:/i.test(target)) continue
+      const resolved = existsSync(new URL(target, `file:///${join(dirname(fileURLToPath(new URL(`../docs/${name}`, import.meta.url))), '/')}`))
+      if (!resolved) drift.push(`docs/${name}: link to ${target} does not resolve`)
+    }
+  }
+
+  if (drift.length > 0) {
+    failed += 1
+    failures.push('the documentation facts')
+    console.log('documentation facts:')
+    for (const line of drift) console.log(`  ${line}`)
+  }
+}
+
 const summary = [
   '',
   `${passed} passed`,

@@ -9,7 +9,7 @@
 dsh-composer-quill/
 ├── index.js            宿主：五条路由、缓存、模型调用、SSE
 ├── client.js           浏览器产物（自动生成，不要手改）
-├── client/             浏览器源码（九段，共用同一个闭包）
+├── client/             浏览器源码（10 段，共用同一个闭包）
 │   ├── wrapper.js      `__ModuleLoader__.load({...})` 外壳 + `/* @@CLIENT_BODY@@ */`
 │   ├── prelude.js      常量、文案、token、HTTP 与 SSE 客户端
 │   ├── store.js        快照 store、闸门、dock 记账、建议状态机
@@ -35,7 +35,7 @@ dsh-composer-quill/
 └── icon.svg
 ```
 
-`client.js` 是产物：宿主只服务「一个包一个 bundle」，包内 chunk 是构建器协议，押在上面不划算；`dev/tools/build-client.mjs` 做纯拼接（九段共用同一个闭包，语义与拆之前逐字节一致）。改了 `client/` 必须：
+`client.js` 是产物：宿主只服务「一个包一个 bundle」，包内 chunk 是构建器协议，押在上面不划算；`dev/tools/build-client.mjs` 做纯拼接（10 段共用同一个闭包，语义与拆之前逐字节一致）。改了 `client/` 必须：
 
 ```bash
 npm run build:client     # 重写 client.js
@@ -105,7 +105,9 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 
 ### 3.1 单测（`npm test`）
 
-不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。272 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+不依赖 DSH，直接用假的 `ctx` / 假 `res` 驱动真实代码。
+套件跑完还会核对文档：README/DEVELOPMENT 里的单测与场景计数、ARCHITECTURE 的缓存容量与 TTL、
+PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析——任一处与代码不符就判失败。293 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -129,7 +131,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 node dev/harness/build.mjs        # esbuild JS API，产出 dev/harness/bundle.js
 ```
 
-88 条断言（S1–S75）覆盖：逐字输入、快速连打、Esc 抑制、失败重试、长草稿、切会话、超短草稿、空行锚点、历史补全、整条采纳、清空重弹、行常驻、覆盖区间零调用、流式增长、采纳反馈重排、切回会话复用，以及几条按真实使用节奏写的回归：
+88 条场景（编号 S1–S75，中间有已废弃的编号）覆盖：逐字输入、快速连打、Esc 抑制、失败重试、长草稿、切会话、超短草稿、空行锚点、历史补全、整条采纳、清空重弹、行常驻、覆盖区间零调用、流式增长、采纳反馈重排、切回会话复用，以及几条按真实使用节奏写的回归：
 
 - **S23 快速连打期间的取消上限** — 打字速度超过模型首字节时，取消次数不得超过「时长 ÷ 重触发间隔 + 2」
 - **S24 停手后灰字稳定** — 停手后必须出灰字，且 2.4 秒内既不消失也不再发请求
