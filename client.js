@@ -3364,7 +3364,7 @@ const COVERED_DEBOUNCE_MS = 1200
           event.stopPropagation()
           const ask = manualAsk(live.draft)
           if (ask.mode === 'compose') {
-            // Claim this draft: leaving it null lets the 700 ms safety net
+            // Claim this draft: leaving it null lets the 3000 ms safety net
             // cancel and restart the request we just started.
             lastRequested.current = requestSignature(live.draft, live.attachmentKey)
           }

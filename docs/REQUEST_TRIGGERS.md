@@ -11,11 +11,11 @@
 
 | # | 发起方 | 触发时机 | 调用的形态 | 自身前置条件（代码实际写的） | 节流/延迟 |
 |---|---|---|---|---|---|
-| 1 | **打字防抖** | 草稿变化，或会话切换后草稿为空 | `request('compose', draft, false, covered ? 1200 : undefined)` / `request('next', '', true)` | `enabled`、`sessionId !== null`、`!running`、`mode !== 'manual'`、`draft.trim().length >= 1`、`dismissedDraft !== draft`；先试 `hydrateStored()`，命中即不发 | `debounceMs`（默认 120）；草稿仍在旧建议里时 1200 |
+| 1 | **打字防抖** | 草稿变化，或会话切换后草稿为空 | `request('compose', draft, false, covered ? COVERED_DEBOUNCE_MS : undefined)` / `request('next', '', true)` | `enabled`、`sessionId !== null`、`!running`、`mode !== 'manual'`、`draft.trim().length >= 1`、`dismissedDraft !== draft`；先试 `hydrateStored()`，命中即不发 | `debounceMs`（默认 120）；草稿仍在旧建议里时 1200 |
 | 2 | **安全网** | 每 3000ms 轮询一次 | `request('compose', text)`（`force` 为 false） | 同上之外再加：`!composing`、`switchDraft` 已结算、`text !== lastRequested`、`dismissedDraft !== text`、store 未对本草稿处于非 idle、屏幕上建议不以本草稿为前缀 | 3000ms 轮询 |
 | 3 | **失败重试** | store 进入 `phase==='error' && kind==='compose'` | `request('compose', draft)` | 额外：`state.request.draft === draft`、`retriedFor !== draft`；**每份草稿一次** | 1200ms 后发 |
 | 4 | **会话切换 / 回合结束** | `running` 由真变假 | `request('next', '', true)` | `enabled`、`draftEmpty`、`mode !== 'manual'`；先 `hydrateStored('next','')` | 立即（`force` 跳过 900ms 去重） |
-| 5 | **手动触发** | 手动快捷键（默认 `Ctrl+Shift+Space`） | 空输入框：`request('next', '', true, 0, true)`；有草稿：`request('compose', live.draft, true, 0, true)` | `enabled`、`sessionId !== null`（**不看 `mode`**）；空/非空由 `manualAsk()` 决定 | 立即；`compose` 先写 `lastRequested` |
+| 5 | **手动触发** | 手动快捷键（默认 `Ctrl+Shift+Space`） | 空输入框：`request(ask.mode, ask.draft, true, 0, true)`（`manualAsk()` 决定 mode：空输入框 `next`，有草稿 `compose`） | `enabled`、`sessionId !== null`（**不看 `mode`**）；空/非空由 `manualAsk()` 决定 | 立即；`compose` 先写 `lastRequested` |
 
 ## `request()` 内部的五道闸门（顺序即优先级）
 

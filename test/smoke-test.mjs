@@ -6360,6 +6360,132 @@ group('the pages that describe the wire and the store')
   })
 }
 
+group('the timing table, the trigger table and the anchors they name')
+
+{
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const prelude = readDoc('client/prelude.js')
+  const hooks = readDoc('client/hooks.js')
+  const hostText = readDoc('index.js')
+  const numberIn = (text, pattern) => Number(new RegExp(pattern).exec(text)?.[1] ?? Number.NaN)
+
+  check('the request parameters are the five the table lists, in order', () => {
+    const signature = /const request = React\.useCallback\(\(([^)]+)\) =>/.exec(hooks)?.[1] ?? ''
+    const params = signature.split(',').map((part) => part.split('=')[0].trim()).filter(Boolean)
+    assert.deepEqual(params, ['mode', 'forDraft', 'force', 'delayOverride', 'explicit'])
+    const table = /\| 参数 \| 含义 \| 谁传 \|([\s\S]*?)\n\n/.exec(readDoc('docs/REQUEST_STATE_MACHINE.md'))?.[1] ?? ''
+    const documented = [...table.matchAll(/^\| `([a-zA-Z]+)`/gm)].map((match) => match[1])
+    assert.deepEqual(documented, params, 'the parameter table and request() disagree')
+  })
+
+  check('every call shape the trigger table documents is the one the code makes', () => {
+    const table = /\| # \| 发起方 \| 触发时机 \| 调用的形态 \|([\s\S]*?)\n\n/.exec(readDoc('docs/REQUEST_TRIGGERS.md'))?.[1] ?? ''
+    // Split on backticks rather than matching them: a regex literal with a backtick
+    // inside a character class is unreadable at best.
+    const shapes = table.split('`').filter((_, index) => index % 2 === 1)
+      .map((text) => text.trim())
+      .filter((text) => text.startsWith('request('))
+    // The table writes the literal call; a renamed argument would leave it describing
+    // a call nobody makes any more.
+    assert.equal(shapes.length >= 5, true, `shapes found: ${shapes.length}`)
+    const missing = shapes.filter((shape) => !hooks.includes(shape))
+    assert.deepEqual(missing, [], `documented calls the code never makes: ${missing.join(' | ')}`)
+  })
+
+  check('every timing the two tables quote is the constant behind it', () => {
+    const debounce = numberIn(prelude, 'const COMPOSE_DEBOUNCE_MS = (\\d+)')
+    const covered = numberIn(prelude, 'const COVERED_DEBOUNCE_MS = (\\d+)')
+    const dedupe = numberIn(prelude, 'const DEDUPE_MS = (\\d+)')
+    const retrigger = numberIn(prelude, 'const RETRIGGER_INTERVAL_MS = (\\d+)')
+    const hostTimeout = Number(/const REQUEST_TIMEOUT_MS = ([\d_]+)/.exec(hostText)?.[1]?.replace(/_/g, '') ?? Number.NaN)
+    const watchdogSlack = numberIn(hostText, 'REQUEST_TIMEOUT_MS \\+ (\\d+)')
+    const clientTimeout = moduleExports.__test.DEFAULT_CONFIG.timeoutMs
+    const architecture = readDoc('docs/ARCHITECTURE.md')
+    const triggers = readDoc('docs/REQUEST_TRIGGERS.md')
+
+    const wanted = [
+      [architecture, `${debounce}ms（可配 80–2000）`, 'the typing debounce'],
+      [architecture, `${covered}ms`, 'the covered-draft delay'],
+      [architecture, `${dedupe}ms`, 'the dedupe window'],
+      [architecture, `${hostTimeout / 1000}s + ${watchdogSlack / 1000}s 看门狗`, 'the host timeout and its watchdog'],
+      [architecture, `${clientTimeout / 1000}s（可配）`, 'the client timeout'],
+      [triggers, `\`debounceMs\`（默认 ${debounce}）`, 'the debounce default'],
+      [triggers, `草稿仍在旧建议里时 ${covered}`, 'the covered-draft delay'],
+      [triggers, `${retrigger}ms 轮询`, 'the safety-net interval'],
+      [triggers, `每 ${retrigger}ms 轮询一次`, 'the safety-net interval, spelled out'],
+    ]
+    const missing = wanted.filter(([page, text]) => !page.includes(text)).map(([, text, what]) => `${what} (“${text}”)`)
+    assert.deepEqual(missing, [], `timings the pages no longer quote: ${missing.join(', ')}`)
+
+    // And the retry delay the trigger table promises is a literal in the retry path.
+    assert.equal(new RegExp(`\\}, ${covered}\\)`).test(hooks), true, `the retry should re-ask after ${covered}ms`)
+  })
+
+  check('every identifier the anchor table names still exists', () => {
+    const table = /\| 关 \| 做什么 \| 代码 \|([\s\S]*?)\n\n/.exec(readDoc('docs/ARCHITECTURE.md'))?.[1] ?? ''
+    const names = [...table.matchAll(/`([a-zA-Z][A-Za-z0-9_]*)`/g)].map((match) => match[1])
+    assert.equal(names.length >= 8, true, `anchors found: ${names.length}`)
+    const clientSources = readdirSync(new URL('../client/', import.meta.url))
+      .filter((entry) => entry.endsWith('.js'))
+      .map((entry) => readDoc(`client/${entry}`))
+      .join('\n')
+    const missing = [...new Set(names)].filter((name) => !clientSources.includes(name) && !hostText.includes(name))
+    assert.deepEqual(missing, [], `anchors that no longer exist: ${missing.join(', ')}`)
+
+    // The two numbers the same table promises: six turns back, 400 characters of
+    // assistant reply. Both are arguments at the call site, not constants.
+    assert.equal(/historyOf\([^)]*\)/.test(hostText), true)
+    assert.equal(hostText.includes('clipForPrompt(assistant, 400)'), true, 'the assistant quote is capped at 400')
+  })
+}
+
+check('the gate table points at the lines that actually gate', () => {
+  const page = readFileSync(new URL('../docs/REQUEST_STATE_MACHINE.md', import.meta.url), 'utf8')
+  const store = readFileSync(new URL('../client/store.js', import.meta.url), 'utf8').split('\n')
+  // The table is interrupted by a paragraph about G5a/G5d sharing a label, so read
+  // to the next heading instead of to the next blank line.
+  const start = page.indexOf('| # | 闸门 |')
+  assert.equal(start >= 0, true, 'the gate table moved')
+  const end = page.indexOf('\n## ', start)
+  const table = page.slice(start, end === -1 ? page.length : end)
+
+  // Two rows do not own a label: G4c is the fall-through, and G5d shares G5ad with
+  // G5a. Everything else must name itself on the line the table points at.
+  // G1 and G1' are one condition (`!enabled || sessionId === null`) and share the
+  // label G1; G5d rides on G5ad; G4c is the fall-through and owns no label.
+  const shared = { "G1'": 'G1', G4c: null, G5d: 'G5ad' }
+  const rows = [...table.matchAll(/^\| \*\*(G[^|*]+)\*\*\s*\|([^\n]*)$/gm)]
+  assert.equal(rows.length >= 13, true, `gate rows found: ${rows.length}`)
+
+  const seen = new Set()
+  const broken = []
+  for (const [, gate, rest] of rows) {
+    const wanted = shared[gate] !== undefined ? shared[gate] : gate
+    const refs = [...rest.matchAll(/:(\d+)/g)].map((match) => Number(match[1]))
+    if (wanted === null) {
+      if (refs.length > 0) broken.push(`${gate} should not point at a line`)
+      continue
+    }
+    seen.add(wanted)
+    if (refs.length === 0) {
+      broken.push(`${gate} points at no line`)
+      continue
+    }
+    for (const line of refs) {
+      const text = store[line - 1] ?? ''
+      if (!text.includes(`'${wanted}'`)) broken.push(`${gate}: store.js:${line} does not contain '${wanted}'`)
+    }
+  }
+  assert.deepEqual(broken, [], broken.join('; '))
+
+  // And the other direction: a gate the code can stop at but the table never names
+  // is a rule nobody documented.
+  const labels = [...new Set([...store.join('\n').matchAll(/stop\('(G[^']+)'\)|send\('(G[^']+)'\)/g)]
+    .map((match) => match[1] ?? match[2]))]
+  const undocumented = labels.filter((label) => !seen.has(label))
+  assert.deepEqual(undocumented, [], `gates the code uses but the table omits: ${undocumented.join(', ')}`)
+})
+
 // ---- documentation counts -------------------------------------------------
 // README and DEVELOPMENT state how many checks and scenarios exist. Those four
 // numbers were maintained by hand and three of them had already drifted (272
