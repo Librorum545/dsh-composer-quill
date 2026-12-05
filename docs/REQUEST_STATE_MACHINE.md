@@ -32,6 +32,7 @@ request(mode, forDraft, force = false, delayOverride = null, explicit = false)
 
 | # | 闸门 | 判定（全部满足才拦） | 事实来源 | 命中动作 | 副作用 | 现状行 |
 |---|---|---|---|---|---|---|
+| **G0** | 这一路的功能关着 | `mode==='next'` 且 `nextEnabled===false`，或 `mode==='compose'` 且 `composeEnabled===false` | `latest.current` | return | 无 | 51–54 |
 | **G1** | 未启用 | `!enabled` | `latest.current` | return | 无 | 1632 |
 | **G1'** | 无会话 | `sessionId === null` | `latest.current` | return | 无 | 1632 |
 | **G2** | 会话未加载（退避中） | `liveBlocked()` = `Date.now() < notLive.until` | `notLive` | return | 退避到期由 `markNotLive` 的定时器自行重发 | 1633 |
@@ -42,7 +43,9 @@ request(mode, forDraft, force = false, delayOverride = null, explicit = false)
 | **G5a** | 回合进行中 | `running` | `latest.current` | return（`next` 与 `compose` 各自都判） | 无 | 1669, 1671 |
 | **G5b** | 草稿太短 | `mode==='compose'` 且 `draftNow.trim().length < 1` | — | return | 无 | 1671 |
 | **G5c** | 已按 Esc | `!explicit` 且 `mode==='compose'` 且 `dismissedDraft === draftNow` | `dismissedDraft` | return | 无 | 1672 |
-| **G5d** | 空输入框才有 `next` | `mode==='next'` 且 `!draftEmpty` | `latest.current` | return | 无 | 1669 |
+| **G5d** | 空输入框才有 `next` | `mode==='next'` 且 `!draftEmpty` | `latest.current` | return（与 G5a 共用标签 `G5ad`） | 无 | 1669 |
+
+`next` 路径上 G5a 与 G5d 是同一次判断：`if (live.running === true || live.draftEmpty !== true) return stop('G5ad')`——两条规则共用一个标签，所以代码里搜不到单独的 `G5a` 或 `G5d`。
 | **G6** | 在飞请求已覆盖 | `phase==='loading'` 且 `store.request !== null` 且 `inFlightCovers(store.request.draft, draftNow)` | `ghost.getSnapshot()` | `report('reuse','in-flight')` + return | 无 | `client/store.js` 的 `gateFor` |
 | **G7** | 放行 | 以上皆未命中 | — | 发送 | `compose`：写 `lastRequested`、`streamStart`；`next`：`begin` | 1685–1687, 1782 |
 

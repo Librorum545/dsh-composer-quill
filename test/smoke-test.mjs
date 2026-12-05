@@ -6381,6 +6381,112 @@ if (filterArg === undefined) {
   }
 }
 
+// ---- documentation tables --------------------------------------------------
+// The tables that describe the code's own settings: budgets, environment
+// variables, request fields, gate names, and the indexes of files. A prose table
+// is only as good as the last time someone re-read it, so each row here is
+// compared against the thing that would break if the row were stale.
+if (filterArg === undefined) {
+  const readDoc = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+  const hostText = readDoc('index.js')
+  const budget = host.__test.CONTEXT_BUDGET
+  const drift = []
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  // 1. The transcript budget table must equal CONTEXT_BUDGET.
+  const budgetRows = [
+    ['主路径 transcript', 'main', true],
+    ['短草稿 transcript', 'short', true],
+    ['下一句 transcript', 'next', true],
+    ['单条消息', 'message', false],
+  ]
+  const development = readDoc('docs/DEVELOPMENT.md')
+  for (const [label, key, hasRows] of budgetRows) {
+    const row = new RegExp(`\\| ${escape(label)} \\| (\\d+) \\| (\\d+|—) \\|`).exec(development)
+    if (row === null) {
+      drift.push(`docs/DEVELOPMENT.md: no budget row for ${label}`)
+      continue
+    }
+    const [, chars, rows] = row
+    // `message` is a plain number in CONTEXT_BUDGET, the transcript windows are
+    // `{ rows, chars }` objects.
+    const expectedChars = typeof budget[key] === 'number' ? budget[key] : budget[key].chars
+    if (Number(chars) !== expectedChars) drift.push(`docs/DEVELOPMENT.md: ${label} chars say ${chars}, the code says ${expectedChars}`)
+    if (hasRows && Number(rows) !== budget[key].rows) drift.push(`docs/DEVELOPMENT.md: ${label} rows say ${rows}, the code says ${budget[key].rows}`)
+  }
+
+  // 2. Environment variables: documented ones must be read, and the ones this
+  //    plugin reads must be documented (an undocumented knob is a hidden setting).
+  const envTable = new Set([...development.matchAll(/^\| `(DSH_[A-Z0-9_]*[A-Z0-9])/gm)].map((match) => match[1]))
+  // Joined with a newline: concatenating two sources can weld a trailing `_` onto
+  // the name and invent an environment variable that does not exist.
+  const ours = new Set([...`${hostText}\n${readDoc('client/config.js')}`.matchAll(/(?<![\w])(DSH_(?:COMPOSER_QUILL|QUILL)_[A-Z0-9_]*[A-Z0-9])(?![\w])/g)].map((match) => match[1]))
+  for (const name of envTable) if (!ours.has(name)) drift.push(`docs/DEVELOPMENT.md: ${name} is documented but the code never reads it`)
+  for (const name of ours) if (!envTable.has(name)) drift.push(`docs/DEVELOPMENT.md: the code reads ${name}, the table does not mention it`)
+
+  // 3. Every request field the protocol documents must be read by the host.
+  const protocol = readDoc('docs/PROTOCOL.md')
+  const fieldBlock = /\| 字段 \| 说明 \|([\s\S]*?)\n\n/.exec(protocol)?.[1] ?? ''
+  for (const match of fieldBlock.matchAll(/\| `([a-zA-Z][\w]*)` \|/g)) {
+    const field = match[1]
+    // `body?.mode` is as common as `body.mode`, so the optional chain counts.
+    const read = new RegExp(`body\\??\\.${field}\\b`).test(hostText)
+    if (!read) drift.push(`docs/PROTOCOL.md: field ${field} is documented, the host never reads body.${field}`)
+  }
+
+  // 4. A gate that blocks must be labelled where it blocks, and every label in
+  //    the code must be explained in the table. Pass-through gates are rows in
+  //    the table too, but there is nothing to label at the point that lets a
+  //    request through.
+  const clientSources = readdirSync(new URL('../client/', import.meta.url))
+    .filter((entry) => entry.endsWith('.js'))
+    .map((entry) => readDoc(`client/${entry}`))
+    .join('\n')
+  const labels = new Set([...clientSources.matchAll(/(?:stop|send)\('([^']+)'\)/g)].map((match) => match[1]))
+  const documented = new Set()
+  const rsm = readDoc('docs/REQUEST_STATE_MACHINE.md')
+  for (const line of rsm.split('\n')) {
+    const row = /^\| \*\*(G[0-9]+[a-z]?)'?\*\* \|(.*)$/.exec(line)
+    if (row === null) continue
+    documented.add(row[1])
+    const action = row[2].split('|')[3] ?? ''
+    // A merged label (`G5ad` covers G5a and G5d on the next path) satisfies the
+    // gate it merges.
+    // A row may name the label the code actually uses: G5a and G5d share
+    // `G5ad` on the next path, and saying so in the row is cheaper than a
+    // rename that would split one condition into two.
+    const named = [...row[2].matchAll(/(G[0-9]+[a-z]?)/g)].map((match) => match[1]).filter((id) => labels.has(id))
+    const covered = labels.has(row[1]) || named.length > 0
+    if (/return/.test(action) && !covered) {
+      drift.push(`docs/REQUEST_STATE_MACHINE.md: gate ${row[1]} blocks, but client/ has no stop('${row[1]}')`)
+    }
+  }
+  for (const label of labels) {
+    // A label counts as documented if the page names it anywhere: a merged label
+    // like G5ad has no row of its own, only a sentence explaining the merge.
+    if (!documented.has(label) && !rsm.includes(label)) drift.push(`client/: stop('${label}') is not in the gate table`)
+  }
+
+  // 5. The docs index lists every page it shadows.
+  const detail = readDoc('docs/DETAIL.md')
+  for (const name of readdirSync(new URL('../docs/', import.meta.url)).filter((entry) => entry.endsWith('.md') && entry !== 'DETAIL.md')) {
+    if (!detail.includes(`(${name})`)) drift.push(`docs/DETAIL.md: ${name} is not in the index`)
+  }
+
+  // 6. Every verify script the table names must exist.
+  const verifyTable = /\| 脚本 \| 验证点 \|([\s\S]*?)\n\n/.exec(development)?.[1] ?? ''
+  for (const match of verifyTable.matchAll(/`(verify_[a-z_]+)\.py`/g)) {
+    if (!existsSync(new URL(`../dev/verify/${match[1]}.py`, import.meta.url))) drift.push(`docs/DEVELOPMENT.md: dev/verify/${match[1]}.py is named but missing`)
+  }
+
+  if (drift.length > 0) {
+    failed += 1
+    failures.push('the documentation tables')
+    console.log('documentation tables:')
+    for (const line of drift) console.log(`  ${line}`)
+  }
+}
+
 // ---- documentation contracts ----------------------------------------------
 // Numbers and constants have their own block above. This one covers the two
 // interfaces a reader actually types: npm scripts and probe flags. A documented
