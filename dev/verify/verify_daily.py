@@ -1989,7 +1989,9 @@ def main() -> int:
         s70_before = page.evaluate(
             "() => window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state').length"
         )
-        page.keyboard.press("ArrowRight")
+        # Press it *in the composer*: a user who types has the focus there, and the
+        # narrower gate (#19) deliberately ignores arrows pressed elsewhere.
+        h("press({key: 'ArrowRight'})")
         page.wait_for_timeout(500)
         s70_after, s70_index, s70_items, s70_active = page.evaluate(
             "() => { const rows = window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state');"
@@ -2001,6 +2003,71 @@ def main() -> int:
             "S70 换到第二条候选会被记成新的状态",
             int(s70_after) > int(s70_before) and int(s70_index) == 1,
             f"状态行 {s70_before}->{s70_after} 当前序号={s70_index} 候选={s70_items} 可采纳={s70_active}",
+        )
+
+        # ---- S92 重命名框里按 →：插件不许接走（issue #19）
+        # The gate used to read "the focus is not inside any composer" as "the focus is
+        # inside ours", so the rename box's arrows cycled our candidates instead of
+        # moving the caret. A plain <input> is the shape that hit it.
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("setComposeMode('ok')")
+        h("setSession('s-foreign')")
+        h("typeLive('')")
+        page.wait_for_timeout(2600)
+        s92_focus = h("foreignInput('会话重命名')")
+        s92_press = h("pressForeign({key: 'ArrowRight'})")
+        page.wait_for_timeout(300)
+        s92_index = page.evaluate(
+            "() => { const rows = window.__harness.calls.filter((c) => c.mode === 'beacon' && c.event === 'dock-state');"
+            " let index = -1;"
+            " for (const row of rows) { let detail = {}; try { detail = JSON.parse(row.detail) } catch (error) { detail = {} }"
+            " if (typeof detail.index === 'number') index = detail.index }"
+            " return index }"
+        )
+        record(
+            "S92 重命名框里按 → 不会被插件接走",
+            s92_focus is True and s92_press.get("prevented") is False and int(s92_index) <= 0,
+            f"焦点={s92_focus} 被拦截={s92_press.get('prevented')} 候选序号={s92_index}",
+        )
+
+        # ---- S93 重命名框里按 Tab：不插字、不抢焦点（issue #19）
+        page.evaluate("() => { window.__harnessInserted = undefined }")
+        s93_focus = h("foreignInput('会话重命名')")
+        s93_press = h("pressForeign({key: 'Tab'})")
+        page.wait_for_timeout(300)
+        s93_inserted = page.evaluate("() => window.__harnessInserted ?? null")
+        record(
+            "S93 重命名框里按 Tab 不会把建议插进输入框",
+            s93_focus is True and s93_press.get("prevented") is False and s93_inserted is None,
+            f"焦点={s93_focus} 被拦截={s93_press.get('prevented')} 插入={s93_inserted!r}",
+        )
+
+        # ---- S94 搜索框里按 Esc：让给宿主，灰字不动（issue #19）
+        # #11 still holds for another *composer* (S58); a plain host input is different —
+        # the user is looking at that field, and Esc belongs to it. A ghost has to be on
+        # screen, or "not prevented" would only mean "there was nothing to close".
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        h("clearSuggestions()")
+        h("calls.length = 0")
+        h("setComposeMode('ok')")
+        h("setSession('s-foreign')")
+        h("typeLive('')")
+        page.wait_for_timeout(2600)
+        s94_visible = h("layerCount()")
+        s94_focus = h("foreignInput('搜索')")
+        s94_press = h("pressForeign({key: 'Escape'})")
+        page.wait_for_timeout(200)
+        s94_layers = h("layerCount()")
+        record(
+            "S94 搜索框里按 Esc 交给宿主，灰字不动",
+            s94_focus is True and s94_press.get("prevented") is False and s94_visible >= 1 and s94_layers >= 1,
+            f"焦点={s94_focus} 被拦截={s94_press.get('prevented')} 灰字 {s94_visible}->{s94_layers}",
         )
 
         record("S9 无页面异常", not errors, f"errors={errors[:2]}")
@@ -2017,7 +2084,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 91
+EXPECTED_SCENARIOS = 94
 
 
 if __name__ == "__main__":

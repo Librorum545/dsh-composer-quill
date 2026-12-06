@@ -1,5 +1,27 @@
 ### 未发布
 
+#### 别人的输入框里，快捷键不再被接走（issue #19）
+
+`useComposerKeys` 的门是 `if (!inEditor(document.activeElement) && !eventMatchesHotkey(event, dismissKey)) return`，
+而 `inEditor()` 把「焦点不在任何 composer 里」也算成「在本 composer 里」（它当初只为让 Esc 能从页面
+任何位置关掉灰字，issue #11）。0.33.14 合并 PR #13 时，这道宽口径判定从辅助函数变成了门控本身：
+重命名会话的 `<input>`、侧栏搜索框都不是 `[data-composer-input]` 的后代，于是 ←/→ 被 `ghost.cycle()`
+接走、Tab 把建议插进输入框并抢回焦点、Enter 清掉建议、Ctrl+Shift+Space 发一次手动请求；`onEdit`
+的 `compositionstart` 走同一个口径，别处的中文组字也会把插件置成「正在组字」。
+
+修法：门控改回只认 `inOwnEditor`（7d67b963 的写法），Esc 作为唯一例外保留全局能力，但新增
+`inForeignControl()`——焦点在别人家的 `input/textarea/select/contenteditable` 里，或在**不包含本
+composer** 的 `[aria-modal]`／`[role=dialog]` 里时，连 Esc 也让给宿主；`onEdit` 改用 `inOwnEditor`。
+S58（焦点在另一个 composer 里按 Esc 仍关本 dock 灰字）不受影响：另一个 composer 不算「别人家的控件」。
+
+三条新场景钉住它：**S92** 重命名框里按 →（不 `preventDefault`、候选序号不变）、**S93** 重命名框里
+按 Tab（不插字）、**S94** 有灰字时在搜索框里按 Esc（不 `preventDefault`，灰字仍在）。变异反证：
+把门改回 `inEditor`（即 0.33.19 的写法），三条全部变红——箭头被拦且序号变 1、Tab 插入「看一下」、
+Esc 把灰字关掉。
+
+顺带修正 S70 的夹具：它用 `page.keyboard.press("ArrowRight")` 在**没有焦点**的情况下按方向键，
+门收紧后这条路本就不该生效；改成在 composer 里按（真实用户打字时焦点就在那里）。
+
 #### 重启不再把按会话的账本清空
 
 上一版把 `sessions` 写进账本，但 `loadUsage()` 是从一份**显式字段清单**重建账本的

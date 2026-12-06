@@ -661,6 +661,28 @@ async function main() {
       return document.activeElement === node
     },
     /**
+     * A plain <input> that belongs to the host, not to any composer: the rename box and
+     * the sidebar search are this shape. Keys pressed here belong to the host (#19).
+     */
+    foreignInput(text = '会话重命名') {
+      let node = document.getElementById('foreign-input')
+      if (node === null) {
+        node = document.createElement('input')
+        node.id = 'foreign-input'
+        document.body.appendChild(node)
+      }
+      node.value = text
+      node.focus()
+      return document.activeElement === node
+    },
+    /** Dispatch a key on whatever has focus, and say whether the plugin cancelled it. */
+    pressForeign(init) {
+      const target = document.activeElement ?? document.body
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      target.dispatchEvent(event)
+      return { prevented: event.defaultPrevented, tag: target.tagName }
+    },
+    /**
      * A second composer inside the same pane as the dock chip: now every ancestor the
      * chip walks through holds two composers, which is the shape that used to make
      * composerForDock return null and the whole dock go quiet (issue #16).

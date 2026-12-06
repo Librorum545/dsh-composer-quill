@@ -3334,20 +3334,24 @@ const COVERED_DEBOUNCE_MS = 1200
         const root = ownComposer()
         return root !== null && node !== null && node !== undefined && (root === node || root.contains(node))
       }
-      const inEditor = (node) => {
-        if (inOwnEditor(node)) return true
-        // Keys pressed with the focus outside any composer still belong to us (Esc has
-        // to close the ghost from wherever the user is, issue #11). Only a *different*
-        // composer's keys are that dock's business.
-        const foreign = node !== null && node !== undefined && typeof node.closest === 'function'
-          ? node.closest('[data-composer-input]')
-          : null
-        return foreign === null
+      // A field or dialog that is neither ours nor another pane's: the rename box, the
+      // sidebar search, a dialog's buttons. Keys pressed there belong to the host —
+      // treating "not in any composer" as "in ours" stole them (issue #19). Another
+      // pane's composer is deliberately *not* foreign: Esc still closes this dock's
+      // layer from there (issue #11).
+      const inForeignControl = (node) => {
+        if (node === null || node === undefined || typeof node.closest !== 'function') return false
+        const field = node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+        if (field !== null && field.closest('[data-composer-input]') === null) return true
+        const dialog = node.closest('[aria-modal="true"], [role="dialog"], [role="alertdialog"]')
+        if (dialog === null) return false
+        const own = ownComposer()
+        return own === null || !dialog.contains(own)
       }
       const onEdit = (event) => {
         // Only the composer's own IME session may suppress Tab: a composition
         // anywhere else on the page must not disarm this plugin.
-        if (!inEditor(event.target)) return
+        if (!inOwnEditor(event.target)) return
         if (event.type === 'compositionstart') {
           composing.current = true
           ghostLayer.clear()
@@ -3358,9 +3362,14 @@ const COVERED_DEBOUNCE_MS = 1200
         if (event.defaultPrevented || composing.current || event.isComposing || event.keyCode === 229) return
         // The dismiss chord works wherever the focus is (issue #11): it only closes this
         // dock's layer, so it cannot disturb another pane or swallow that pane's keys.
-        // Every other shortcut acts only inside our own composer — Tab in another pane
-        // used to accept this pane's suggestion.
-        if (!inEditor(document.activeElement) && !eventMatchesHotkey(event, dismissKey)) return
+        // It does yield to someone else's field or dialog (issue #19) — the user is
+        // looking at that dialog, not at our grey text.
+        // Every other shortcut acts only inside our own composer: a wider gate let the
+        // rename box's arrows cycle our candidates and Tab accept our suggestion.
+        const active = document.activeElement
+        if (!inOwnEditor(active)) {
+          if (!eventMatchesHotkey(event, dismissKey) || inForeignControl(active)) return
+        }
         // Manual trigger: works even when automatic suggestions are off, and is the
         // only way back after Esc closed this draft (the request is explicit).
         if (eventMatchesHotkey(event, manualKey)) {
