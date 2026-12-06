@@ -1,6 +1,16 @@
 ### 未发布
 
-#### 用量面板按会话看采纳率
+#### 调用现在真的记在会话上了
+
+上一版把「每个会话一行」的账本和面板都加好了，但**没有一处调用会写进那一行**：`noteUsage()`
+的三个调用点都没带 `sessionId`，`typeof sessionId === 'string'` 永远为假。于是面板对每个
+会话都显示「采纳 N（无调用）」——把一个有过真实调用的会话说成没调用，比原来那个 `1/0 · —`
+更糟。（同一个输入还让更早的 `usageLedger.session` 分桶一直是空的。）
+
+修法：在 `ask()` 里取一次 `session?.id ?? session?.sessionId`，三处 `noteUsage()` 都带上。
+新检查 `a call is counted against the session that made it` 直接跑一次 `composeStream`，
+断言快照里那一行 `calls === 1`、`adopted === 0`，再 `noteAdoption()` 断言变 1。
+
 
 采纳现在记在账本里，不只记在日志里：每个会话一行 `{ calls, adopted, lastAt }`，`/usage` 按 `lastAt` 返回前 20 行，面板在「今天/本会话/累计」下面列最近五个会话的 `采纳/调用 · 百分比`，并把没有会话 id 的采纳单独列一行。
 

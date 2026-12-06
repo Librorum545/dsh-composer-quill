@@ -2459,6 +2459,11 @@ function resetEffortRefusals() {
 async function ask(ctx, session, events, system, prompt, signal, onDelta, mode = 'compose', override = null, lead = []) {
   // Settings → 续笔 → 模型 can name its own route. It wins over the Session's, which
   // is the point: a cheap model for cheap suggestions.
+  // The session this call belongs to, for the per-session rows in the ledger.
+  // It has to travel with every noteUsage below: a call without a session is a
+  // call the panel cannot attribute, and 0/1 rows were exactly that bug.
+  const sessionKey = session?.id ?? session?.sessionId
+  const callSessionId = typeof sessionKey === 'string' && sessionKey !== '' ? sessionKey : null
   const overrideRoute = routeOf(override)
   const route = overrideRoute ?? routeOf(session?.requestHeader?.()?.config) ?? latestRoute(events) ?? defaultRoute(ctx)
   // 'auto' (or a missing value) means "send nothing and let the model decide".
@@ -2616,14 +2621,14 @@ async function ask(ctx, session, events, system, prompt, signal, onDelta, mode =
     trace('empty-reply', { mode, maxTokens: cap, finish: finish?.kind ?? null })
   }
   if (finish?.kind === 'error') {
-    noteUsage({ mode, model: route?.model, usage: null, at: startedAt })
+    noteUsage({ mode, model: route?.model, usage: null, sessionId: callSessionId, at: startedAt })
     throw new Error(finish.failure?.message ?? 'model call failed')
   }
   if (finish?.kind === 'aborted') {
-    noteUsage({ mode, model: route?.model, usage: null, at: startedAt })
+    noteUsage({ mode, model: route?.model, usage: null, sessionId: callSessionId, at: startedAt })
     throw cancelled()
   }
-  noteUsage({ mode, model: route?.model, usage, at: startedAt })
+  noteUsage({ mode, model: route?.model, usage, sessionId: callSessionId, at: startedAt })
   // One line per call: the ledger sums, this says whether the model spent anything
   // on reasoning. Reasoning tokens are billed as output, which is the expensive side.
   trace('usage-call', {

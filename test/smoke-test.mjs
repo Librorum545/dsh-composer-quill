@@ -4936,6 +4936,32 @@ group('host: stream telemetry')
     })
   })
 
+  await checkAsync('a call is counted against the session that made it', async () => {
+    await withTempState(async () => {
+      // The panel draws adoption against the calls of the same conversation. That
+      // denominator only exists if the host tells the ledger which session called —
+      // ask() used to drop it, so every row said 0 calls.
+      const sessionId = 's-unit-call'
+      const { usageSnapshot, resetUsage, noteAdoption } = host.__test
+      resetUsage()
+      await composeStream(
+        mkCtx(function* () {
+          yield { type: 'text-delta', text: '，好的' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }, sessionId),
+        { sessionId, draft: '好', capture: false },
+        mkRes(),
+        new AbortController().signal,
+      )
+      // The snapshot carries rows (newest first), not a map: the panel draws them in order.
+      const rowOf = (snap) => (snap.sessions ?? []).find((row) => row.sessionId === sessionId)
+      assert.equal(rowOf(usageSnapshot())?.calls, 1)
+      assert.equal(rowOf(usageSnapshot())?.adopted, 0)
+      noteAdoption(sessionId, Date.now())
+      assert.equal(rowOf(usageSnapshot())?.adopted, 1)
+    })
+  })
+
   await checkAsync('a captured suggestion records its tail and never the draft', async () => {
     await withTempState(async (dir) => {
       const sessionId = 'probe-capture'
