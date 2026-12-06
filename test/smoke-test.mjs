@@ -4936,6 +4936,33 @@ group('host: stream telemetry')
     })
   })
 
+  await checkAsync('a ledger read keeps the session rows that were already on disk', async () => {
+    await withTempState(async () => {
+      // loadUsage() rebuilds the ledger from an explicit field list. When the session
+      // rows were added, that list was not extended — every restart threw them away and
+      // the next flush wrote the empty map back over the file.
+      const { usageLedgerPath, forgetLoadedLedger, loadUsage, flushUsage, noteUsage, usageSnapshot } = host.__test
+      const file = usageLedgerPath()
+      const at = Date.now()
+      writeFileSync(file, JSON.stringify({
+        version: 1,
+        lifetime: { calls: 5, void: 0, input: 100, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, costMicro: 0, uncosted: 0 },
+        byMode: {}, byModel: {}, days: {},
+        sessions: {
+          'sess-zero': { calls: 0, adopted: 1, lastAt: at - 1000 },
+          'sess-one': { calls: 1, adopted: 0, lastAt: at - 2000 },
+        },
+      }), 'utf8')
+      forgetLoadedLedger()
+      await loadUsage()
+      assert.equal(usageSnapshot().sessions.length, 2)
+      noteUsage({ mode: 'compose', model: 'deepseek-flash', usage: { inputTokens: 10, outputTokens: 2 }, sessionId: 'sess-new' })
+      await flushUsage()
+      const onDisk = JSON.parse(readFileSync(file, 'utf8'))
+      assert.equal(Object.keys(onDisk.sessions ?? {}).sort().join(','), 'sess-new,sess-one,sess-zero')
+    })
+  })
+
   await checkAsync('a call is counted against the session that made it', async () => {
     await withTempState(async () => {
       // The panel draws adoption against the calls of the same conversation. That

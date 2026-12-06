@@ -2090,12 +2090,29 @@ function mergeLedgerData(a, b) {
     for (const key of keys) out[key] = mergeBucket(left[key], right[key])
     return out
   }
+  // Two candidate files can hold the same ledger (a move that was copied, not renamed).
+  // Per row take the larger count: the panel must not see a conversation counted twice,
+  // and it must not lose one either.
+  const mergeSessions = (left = {}, right = {}) => {
+    const out = { ...left }
+    for (const [key, row] of Object.entries(right ?? {})) {
+      const seen = out[key] ?? { calls: 0, adopted: 0, lastAt: 0 }
+      out[key] = {
+        calls: bigger(seen.calls, row?.calls),
+        adopted: bigger(seen.adopted, row?.adopted),
+        lastAt: bigger(seen.lastAt, row?.lastAt),
+      }
+    }
+    return out
+  }
   return {
     version: USAGE_VERSION,
     lifetime: mergeBucket(a.lifetime, b.lifetime),
     byMode: mergeMap(a.byMode, b.byMode),
     byModel: mergeMap(a.byModel, b.byModel),
     days: mergeMap(a.days, b.days),
+    sessions: mergeSessions(a.sessions, b.sessions),
+    adoptedUnknown: bigger(Number(a.adoptedUnknown ?? 0), Number(b.adoptedUnknown ?? 0)),
   }
 }
 
@@ -2372,12 +2389,17 @@ async function loadUsage() {
   }
   try {
     if (merged === null) throw worst ?? Object.assign(new Error('no ledger'), { code: 'ENOENT' })
+    // Every field the file can carry has to be listed here: a whitelist that forgets one
+    // silently drops it on the first read after a restart (the session rows were lost
+    // exactly that way).
     const fromDisk = {
       version: USAGE_VERSION,
       lifetime: { ...emptyUsage(), ...(merged.lifetime ?? {}) },
       byMode: merged.byMode ?? {},
       byModel: merged.byModel ?? {},
       days: merged.days ?? {},
+      sessions: merged.sessions ?? {},
+      adoptedUnknown: Number(merged.adoptedUnknown ?? 0),
     }
     // A suggestion can finish between apply() starting this read and it finishing; those
     // calls are in `accumulated`, not in the file. Add them, then stop collecting: from

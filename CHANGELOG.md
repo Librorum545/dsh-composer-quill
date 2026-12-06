@@ -1,6 +1,17 @@
 ### 未发布
 
-#### 调用现在真的记在会话上了
+#### 重启不再把按会话的账本清空
+
+上一版把 `sessions` 写进账本，但 `loadUsage()` 是从一份**显式字段清单**重建账本的
+（`version/lifetime/byMode/byModel/days`），没有把新字段列进去。于是每次重启第一次读盘就把
+会话行丢光，随后的 flush 又把空表写回文件——我在真机上看到的就是：重启前账本里有两行，重启后
+变成另外两行，`f690` 那行整条消失。
+
+修法两处：`loadUsage()` 的 `fromDisk` 补上 `sessions` 与 `adoptedUnknown`；`mergeLedgerData()`
+（多候选文件合并那条路）补 `sessions`（逐行取较大值，避免同一会话被算两次）与 `adoptedUnknown`。
+新检查 `a ledger read keeps the session rows that were already on disk`：写一份两行的账本 →
+`loadUsage()` → 断言两行都在 → 记一次调用并 `flushUsage()` → 断言文件里三行都在。
+
 
 上一版把「每个会话一行」的账本和面板都加好了，但**没有一处调用会写进那一行**：`noteUsage()`
 的三个调用点都没带 `sessionId`，`typeof sessionId === 'string'` 永远为假。于是面板对每个
