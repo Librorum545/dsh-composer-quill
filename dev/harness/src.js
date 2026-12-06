@@ -945,10 +945,13 @@ async function main() {
       const chip = document.querySelector('[data-composer-quill="dock-suggestion"]')
       const painted = text === null ? '' : text.textContent ?? ''
       const host = text === null ? null : text.parentElement
+      // 截断现在会写「…+N」：N 是被裁掉的字数，场景可以据此断言提示真的出现。
+      const clipMatch = /…\+(\d+)$/.exec(painted)
       return {
         painted,
         chars: Array.from(painted).length,
-        truncated: painted.endsWith('…'),
+        truncated: painted.endsWith('…') || clipMatch !== null,
+        clippedAway: clipMatch === null ? null : Number(clipMatch[1]),
         cardHeight: card === null ? null : Math.round(card.getBoundingClientRect().height),
         cardMaxHeight: card === null ? null : getComputedStyle(card).maxHeight,
         chip: chip === null ? null : (chip.textContent ?? ''),

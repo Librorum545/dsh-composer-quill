@@ -1748,6 +1748,26 @@ def main() -> int:
             f"底板={s64.get('panelExists')} 编辑器min-h={s64.get('editorMinHeight')} 应答={alive}",
         )
 
+        # ---- S95 宿主把高度钉死时，截断处要写清还剩多少字（…+N）
+        page.reload()
+        page.wait_for_selector("[data-composer-input]")
+        page.wait_for_timeout(1200)
+        # 把卡片高度钉死：撑高一定失败，灰字只能按可见高度截断——这正是要看提示的场景。
+        page.add_style_tag(content=".scroll { height: 33px !important; overflow: hidden; }")
+        h("setComposeMode('huge')")
+        h("typeLive('把这段构建日志')")
+        page.wait_for_timeout(2500)
+        s95 = h("ghostFit()")
+        s95_away = s95.get("clippedAway")
+        record(
+            "S95 放不下时截断处写明还剩多少字",
+            s95.get("truncated") is True
+            and isinstance(s95_away, int)
+            and s95_away > 0
+            and str(s95.get("painted") or "").endswith(f"…+{s95_away}"),
+            f"截断={s95.get('truncated')} 剩余={s95_away} 尾巴={str(s95.get('painted'))[-12:]!r}",
+        )
+
         # ---- S65 安全网只读本 dock 的输入框：别的框里没发出的草稿不许外发
         page.reload()
         page.wait_for_selector("[data-composer-input]")
@@ -2084,7 +2104,7 @@ def main() -> int:
 
 # The number the READMEs and the CHANGELOG claim. A drift here means a scenario was
 # added or deleted without updating the docs — say so instead of quietly reporting N/N.
-EXPECTED_SCENARIOS = 94
+EXPECTED_SCENARIOS = 95
 
 
 if __name__ == "__main__":

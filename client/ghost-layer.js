@@ -119,23 +119,40 @@
 
       /**
        * Clip has to look like punctuation, not like a broken glyph: when the
-       * composer shows one line and the tail needs two, cut the text and append an
-       * ellipsis. Tab still inserts the whole proposal — only the preview shortens.
+       * composer shows one line and the tail needs two, cut the text and say how
+       * much was cut (`…+12`), not just trail off. Tab still inserts the whole
+       * proposal — only the preview shortens.
        */
       const fitToHeight = (limit) => {
         if (textEl === null || !(limit > 0)) return
         const full = textNode === null ? '' : textNode.nodeValue ?? ''
         if (full === '' || textEl.scrollHeight <= limit + 1) return
         const chars = Array.from(full)
-        let low = 0
-        let high = chars.length
-        while (low < high) {
-          const mid = Math.ceil((low + high) / 2)
-          if (textNode !== null) textNode.nodeValue = `${chars.slice(0, mid).join('')}…`
-          if (textEl.scrollHeight <= limit + 1) low = mid
-          else high = mid - 1
+        const set = (shown) => {
+          if (textNode !== null) textNode.nodeValue = `${chars.slice(0, shown).join('')}…+${chars.length - shown}`
         }
-        if (textNode !== null) textNode.nodeValue = `${chars.slice(0, Math.max(1, low)).join('')}…`
+        // 先把「省略号 + 剩余字数」当常量、二分出能放下的前缀；剩下字数变了位数也会变，
+        // 所以按新提示再量一轮，最多四轮（位数只会在 9/99/999 处跳一次）。
+        let shown = 0
+        for (let round = 0; round < 4; round += 1) {
+          let low = 0
+          let high = chars.length
+          while (low < high) {
+            const mid = Math.ceil((low + high) / 2)
+            set(mid)
+            if (textEl.scrollHeight <= limit + 1) low = mid
+            else high = mid - 1
+          }
+          if (low === shown) break
+          shown = low
+        }
+        // 提示本身也要在预算里：最后按最终文案再收一次。
+        shown = Math.max(1, shown)
+        set(shown)
+        while (shown > 1 && textEl.scrollHeight > limit + 1) {
+          shown -= 1
+          set(shown)
+        }
       }
 
       /** The host's own origin: caret coordinates are viewport-relative. */
@@ -410,6 +427,12 @@
           })(),
           maxHeight: style === null ? null : style.maxHeight,
           ghostHeight: textEl === null ? null : textEl.scrollHeight,
+          // 预览被截断时画出来的是「…+N」：这里把 N 单独报出来，场景可以直接断言。
+          clippedAway: (() => {
+            const text = textNode === null ? '' : textNode.nodeValue ?? ''
+            const match = /…\+(\d+)$/.exec(text)
+            return match === null ? null : Number(match[1])
+          })(),
           // grownTo 就是当前 min-height：撑高生效时它会等于灰字需要的总高度。
           grownTo: (() => { const node = editorEl(); return node === null ? null : node.style.minHeight || '(none)' })(),
           growBlocked,
